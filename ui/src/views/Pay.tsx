@@ -3,7 +3,7 @@ import { useMemo, useState } from 'react'
 import { useAction, useApp, useLoad } from '../app'
 import { date, dateTime, eur, iban, plural, today } from '../fmt'
 import { call, reveal, saveFile, SHOW_FILE, type Json } from '../host'
-import { Amount, Button, DateInput, Empty, Field, Loading, Modal, Page, Select, Tag } from '../ui'
+import { Amount, Button, DateInput, Empty, Field, Loading, Modal, Page, Select, Tag, Unchecked } from '../ui'
 
 /** GiroCode eines offenen Belegs. Immer dunkel auf weiß, damit jede Kamera ihn liest. */
 export function GiroDialog({ id, onClose }: { id: number; onClose: () => void }) {
@@ -53,7 +53,8 @@ export function Pay() {
         <section className="card pay-bar"><Field label="Zahlen von">{(id) => <Select id={id} value={from} onChange={setBank} options={(banks ?? []).map((b) => [String(b.id), `${b.name}${b.iban ? '' : ' (IBAN fehlt)'}`])} />}</Field><Field label="Ausführen am">{(id) => <DateInput id={id} value={day} onCommit={(v) => setDay(v || today())} />}</Field>
           <div className="pay-sum" aria-live="polite"><small>{plural(sel.length, 'Rechnung', 'Rechnungen')}</small><b className="num">{eur(sum)}</b></div>
           <Button kind="primary" icon={<FileDown size={16} />} busy={busy} disabled={!sel.length || !from} onClick={make}>Zahlungsdatei sichern</Button></section>
-        <p className="soft gap">Buchhaltungspro überweist nichts. Du bekommst eine SEPA-Datei (pain.001), lädst sie im Online-Banking hoch und gibst sie dort frei. Teste sie beim ersten Mal mit einer einzelnen kleinen Rechnung. {due.length > 0 && <button type="button" className="link" onClick={() => setSel(due)}>{plural(due.length, 'fällige Rechnung', 'fällige Rechnungen')} auswählen</button>}</p>
+        <p className="soft gap">Buchhaltungspro überweist nichts. Du bekommst eine SEPA-Datei (pain.001), lädst sie im Online-Banking hoch und gibst sie dort frei. {due.length > 0 && <button type="button" className="link" onClick={() => setSel(due)}>{plural(due.length, 'fällige Rechnung', 'fällige Rechnungen')} auswählen</button>}</p>
+        <Unchecked id="sepa" />
         <table className="list"><thead><tr><th /><th>Lieferant</th><th>Rechnung</th><th>Fällig</th><th>IBAN</th><th className="r">Offen</th><th /></tr></thead>
           <tbody>{d.items.map((x: Json) => <tr key={x.id} className={`static ${sel.includes(x.id) ? 'on' : ''}`}>
             <td><input type="checkbox" aria-label={`${x.partner} ${x.number} auswählen`} checked={sel.includes(x.id)} disabled={!x.iban_ok} onChange={(e) => setSel((l) => (e.target.checked ? [...l, x.id] : l.filter((i) => i !== x.id)))} /></td>

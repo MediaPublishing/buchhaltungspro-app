@@ -8,25 +8,68 @@ use crate::{
 };
 use rusqlite::{params, Connection};
 use serde_json::{json, Value};
+use unicode_normalization::{char::is_combining_mark, UnicodeNormalization};
 
-/// Nur Zeichen, die jede Bank im SEPA-Zahlungsverkehr annimmt
-pub fn plain(t: &str, max: usize) -> String {
-    let mut o = String::new();
-    for c in t.chars() {
+/// Lateinische Schreibweise für Banken: Akzente und Sonderformen werden zum Grundbuchstaben, übrige Zeichen zu Leerzeichen.
+/// Der zweite Wert sagt, ob dabei Buchstaben oder Ziffern anderer Schriften verloren gingen.
+/// `wide` lässt für den GiroCode Umlaute, ß und alle Zeichen der Tastatur stehen.
+fn latin(t: &str, wide: bool) -> (String, bool) {
+    let (mut o, mut lost) = (String::new(), false);
+    // Aus „u“ und losem Trema wird erst wieder „ü“. So schreibt macOS Dateinamen.
+    for c in t.nfc() {
+        if wide && (c.is_ascii_graphic() || "äöüÄÖÜß".contains(c)) {
+            o.push(c);
+            continue;
+        }
         match c {
-            'ä' => o.push_str("ae"), 'ö' => o.push_str("oe"), 'ü' => o.push_str("ue"), 'Ä' => o.push_str("Ae"), 'Ö' => o.push_str("Oe"), 'Ü' => o.push_str("Ue"), 'ß' => o.push_str("ss"), '&' => o.push('+'),
-            'é' | 'è' | 'ê' | 'ë' => o.push('e'), 'á' | 'à' | 'â' | 'å' => o.push('a'), 'ó' | 'ò' | 'ô' => o.push('o'), 'ú' | 'ù' | 'û' => o.push('u'), 'í' | 'ì' | 'î' => o.push('i'), 'ç' => o.push('c'), 'ñ' => o.push('n'),
-            c if c.is_ascii_alphanumeric() || "/-?:().,'+ ".contains(c) => o.push(c),
-            _ => o.push(' '),
+            'ä' => o.push_str("ae"), 'ö' => o.push_str("oe"), 'ü' => o.push_str("ue"), 'Ä' => o.push_str("Ae"), 'Ö' => o.push_str("Oe"), 'Ü' => o.push_str("Ue"), '&' => o.push('+'), 'µ' => o.push('u'),
+            _ => {
+                for d in std::iter::once(c).nfkd() {
+                    match d {
+                        'ß' => o.push_str("ss"), 'ẞ' => o.push_str("SS"), 'æ' => o.push_str("ae"), 'Æ' => o.push_str("Ae"), 'œ' => o.push_str("oe"), 'Œ' => o.push_str("Oe"), 'þ' => o.push_str("th"), 'Þ' => o.push_str("Th"),
+                        'ø' => o.push('o'), 'Ø' => o.push('O'), 'ł' => o.push('l'), 'Ł' => o.push('L'), 'đ' | 'ð' => o.push('d'), 'Đ' | 'Ð' => o.push('D'), 'ħ' => o.push('h'), 'Ħ' => o.push('H'), 'ŧ' => o.push('t'), 'Ŧ' => o.push('T'),
+                        'ı' => o.push('i'), 'ĸ' => o.push('k'), 'ŋ' => o.push('n'), 'Ŋ' => o.push('N'), 'ə' => o.push('e'), 'Ə' => o.push('E'), 'ƒ' => o.push('f'),
+                        // Hauchzeichen und Auslassung aus Umschriften, etwa in Hawaiʻi
+                        'ʼ' | 'ʻ' | 'ʾ' | 'ʿ' => o.push('\''),
+                        d if d.is_ascii_alphanumeric() || "/-?:().,'+ ".contains(d) => o.push(d),
+                        d if is_combining_mark(d) => {}
+                        d => {
+                            lost |= d.is_alphanumeric();
+                            o.push(' ');
+                        }
+                    }
+                }
+            }
         }
     }
-    o.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(max).collect::<String>().trim().to_string()
+    (o.split_whitespace().collect::<Vec<_>>().join(" "), lost)
+}
+
+fn cut(t: &str, max: usize) -> String {
+    t.chars().take(max).collect::<String>().trim().to_string()
+}
+
+/// Name für eine Überweisung. Der erste, der sich ohne Verlust lateinisch schreiben lässt, gilt. Bei keinem gibt es keine Zahlung.
+pub fn name(options: &[&str], wide: bool) -> Option<String> {
+    options.iter().map(|n| latin(n, wide)).find(|(s, lost)| !lost && s.chars().any(char::is_alphanumeric)).map(|(s, _)| cut(&s, 70))
+}
+
+/// Verwendungszweck. Ohne lesbare Rechnungsnummer steht dort der Beleg.
+pub fn purpose(number: &str, document: i64, wide: bool) -> String {
+    let t = cut(&latin(number, wide).0, 140);
+    if t.chars().any(char::is_alphanumeric) { t } else { format!("Rechnung vom Beleg {document}") }
+}
+
+/// Was zu tun ist, wenn sich Empfänger nicht lateinisch schreiben lassen
+pub fn name_missing(names: &[String]) -> String {
+    let list = names.iter().map(|n| if n.trim().is_empty() { "einen Kontakt ohne Namen".into() } else { format!("„{n}“") }).collect::<Vec<_>>().join(", ");
+    format!("Für {list} fehlt eine lateinische Schreibweise. Banken nehmen bei Überweisungen keine anderen Buchstaben an. Öffne den Kontakt unter „Kontakte“ und schreibe den Namen dort mit lateinischen Buchstaben, so wie er beim Konto des Empfängers steht.")
 }
 
 pub fn payable(c: &Connection, co: &Company) -> Res<Value> {
     let mut v = rows(
         c,
-        "SELECT d.id, d.partner, d.number, d.doc_date, d.due_date, d.gross, COALESCE(NULLIF(d.iban,''), k.iban, '') iban, COALESCE(k.iban,'') known_iban,
+        "SELECT d.id, d.partner, d.number, d.doc_date, d.due_date, d.gross, COALESCE(NULLIF(d.iban,''), k.iban, '') iban, COALESCE(k.iban,'') known_iban, COALESCE(k.name,'') contact,
           d.gross - COALESCE((SELECT SUM(amount) FROM allocations a WHERE a.document_id=d.id),0) open,
           (SELECT MAX(r.date) FROM payment_items i JOIN payment_runs r ON r.id=i.run_id WHERE i.document_id=d.id) in_file
          FROM documents d LEFT JOIN contacts k ON k.id=d.contact_id WHERE d.company_id=? AND d.direction='eingang' AND d.status='gebucht' ORDER BY d.due_date='', d.due_date, d.id",
@@ -58,7 +101,9 @@ pub fn build(c: &Connection, co: &Company, p: &Value) -> Res<(String, Vec<u8>)> 
     if ids.is_empty() {
         return Err("Bitte wähle mindestens eine Rechnung.".into());
     }
+    let own = name(&[&co.name], false).ok_or_else(|| format!("Für deine Firma „{}“ fehlt eine lateinische Schreibweise. Banken nehmen bei Überweisungen keine anderen Buchstaben an. Trage sie unter „Einstellungen“, „Firma“ beim Namen ein.", co.name))?;
     let list = payable(c, co)?;
+    let mut nameless: Vec<String> = vec![];
     let mut items: Vec<(i64, String, String, Cents, String)> = vec![];
     for id in &ids {
         let d = list["items"].as_array().into_iter().flatten().find(|d| d["id"].as_i64() == Some(*id)).ok_or("Eine der Rechnungen ist nicht mehr offen. Lade die Liste neu.")?;
@@ -72,7 +117,15 @@ pub fn build(c: &Connection, co: &Company, p: &Value) -> Res<(String, Vec<u8>)> 
         if d["iban_changed"] == true && p["trust"] != true {
             return Err(format!("Bei „{}“ weicht die IBAN auf der Rechnung von der gespeicherten ab. Frag beim Lieferanten unter der bekannten Nummer nach, bevor du zahlst.", t("partner")));
         }
-        items.push((*id, t("partner"), t("iban").replace(' ', ""), d["open"].as_i64().unwrap_or(0), t("number")));
+        // Am gebuchten Beleg ist der Name fest. Eine lateinische Schreibweise steht dann beim Kontakt.
+        match name(&[&t("partner"), &t("contact")], false) {
+            Some(n) => items.push((*id, n, t("iban").replace(' ', ""), d["open"].as_i64().unwrap_or(0), purpose(&t("number"), *id, false))),
+            None if !nameless.contains(&t("partner")) => nameless.push(t("partner")),
+            None => {}
+        }
+    }
+    if !nameless.is_empty() {
+        return Err(name_missing(&nameless));
     }
     let total: Cents = items.iter().map(|i| i.3).sum();
     let dec = |v: Cents| format!("{}.{:02}", v / 100, v % 100);
@@ -81,7 +134,6 @@ pub fn build(c: &Connection, co: &Company, p: &Value) -> Res<(String, Vec<u8>)> 
     let run = c.last_insert_rowid();
     let msg = format!("BP-{}-{run}", now.format("%Y%m%d%H%M%S"));
     exec(c, "UPDATE payment_runs SET message_id=? WHERE id=?", params![msg, run])?;
-    let own = plain(&co.name, 70);
     let mut x = Xml("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Document xmlns=\"urn:iso:std:iso:20022:tech:xsd:pain.001.001.09\" xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\">".into());
     x.wrap("CstmrCdtTrfInitn", |x| {
         x.wrap("GrpHdr", |x| {
@@ -104,14 +156,13 @@ pub fn build(c: &Connection, co: &Company, p: &Value) -> Res<(String, Vec<u8>)> 
             x.wrap("DbtrAcct", |x| x.wrap("Id", |x| x.el("IBAN", &from)));
             x.wrap("DbtrAgt", |x| x.wrap("FinInstnId", |x| x.wrap("Othr", |x| x.el("Id", "NOTPROVIDED"))));
             x.el("ChrgBr", "SLEV");
-            for (id, name, iban, amount, number) in &items {
+            for (id, name, iban, amount, text) in &items {
                 x.wrap("CdtTrfTxInf", |x| {
                     x.wrap("PmtId", |x| x.el("EndToEndId", &format!("BP-{run}-{id}")));
                     x.wrap("Amt", |x| x.at("InstdAmt", "Ccy=\"EUR\"", &dec(*amount)));
-                    x.wrap("Cdtr", |x| x.el("Nm", &plain(name, 70)));
+                    x.wrap("Cdtr", |x| x.el("Nm", name));
                     x.wrap("CdtrAcct", |x| x.wrap("Id", |x| x.el("IBAN", iban)));
-                    let text = if number.is_empty() { format!("Rechnung vom Beleg {id}") } else { number.clone() };
-                    x.wrap("RmtInf", |x| x.el("Ustrd", &plain(&text, 140)));
+                    x.wrap("RmtInf", |x| x.el("Ustrd", text));
                 });
             }
         });
@@ -136,7 +187,29 @@ mod tests {
     use super::*;
     #[test]
     fn nur_erlaubte_zeichen() {
-        assert_eq!(plain("Müller & Söhne GmbH – „Café“ <x>", 70), "Mueller + Soehne GmbH Cafe x");
-        assert_eq!(plain("a".repeat(200).as_str(), 140).len(), 140);
+        for (raw, want) in [
+            ("Müller & Söhne GmbH – „Café“ <x>", "Mueller + Soehne GmbH Cafe x"),
+            ("Łódź Ščit s.r.o.", "Lodz Scit s.r.o."),
+            ("Őri Kft. Ødegård Æble œuvre", "Ori Kft. Odegard Aeble oeuvre"),
+            ("Þór Đorđević Işık Ţîrlea Nguyễn GROẞ", "Thor Dordevic Isik Tirlea Nguyen GROSS"),
+            // Loses Trema und loser Akzent, volle Breite, Ligatur
+            ("Mu\u{308}ller Cafe\u{301} ＡＢＣ ﬁx", "Mueller Cafe ABC fix"),
+        ] {
+            assert_eq!(name(&[raw], false).as_deref(), Some(want));
+        }
+        assert_eq!(name(&["a".repeat(200).as_str()], false).unwrap().len(), 70);
+        assert_eq!(purpose(&"a".repeat(200), 7, false).len(), 140);
+    }
+
+    #[test]
+    fn verlorene_buchstaben_ergeben_keinen_namen() {
+        for raw in ["日本", "Ёлка GmbH", "Αθήνα", "Nihon 日本 K.K.", "", " – ", "…", "한국", "شركة"] {
+            assert_eq!((name(&[raw], false), name(&[raw], true)), (None, None), "{raw}");
+        }
+        assert_eq!(name(&["日本", "Nihon K.K."], false).as_deref(), Some("Nihon K.K."));
+        // Der GiroCode ist UTF-8 und behält Umlaute
+        assert_eq!(name(&["Łódź  Müller & Söhne"], true).as_deref(), Some("Lodz Müller & Söhne"));
+        assert_eq!((purpose("", 7, false), purpose("日本", 7, true), purpose(" – ", 7, false)), ("Rechnung vom Beleg 7".into(), "Rechnung vom Beleg 7".into(), "Rechnung vom Beleg 7".into()));
+        assert_eq!((purpose("RE_1/Š", 7, false), purpose("RE_1/Š", 7, true)), ("RE 1/S".into(), "RE_1/S".into()));
     }
 }

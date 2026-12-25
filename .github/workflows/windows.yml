@@ -100,7 +100,7 @@ jobs:
           key: paket-${{ hashFiles('Cargo.lock') }}
       - run: npm --prefix ui ci
       - run: ui/node_modules/.bin/tauri build
-      - run: mkdir -p out && cp target/release/bundle/nsis/Buchhaltungspro_0.1.0_x64-setup.exe out/Buchhaltungspro-Setup.exe
+      - run: mkdir -p out && cp target/release/bundle/nsis/Buchhaltungspro_*_x64-setup.exe out/Buchhaltungspro-Setup.exe
       - run: python -m pip install --quiet pillow
       - name: Installieren, starten, neu starten, entfernen
         run: python pruefung/windows_paket.py

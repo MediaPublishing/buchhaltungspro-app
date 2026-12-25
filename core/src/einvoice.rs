@@ -773,7 +773,9 @@ pub fn from_invoice(c: &Connection, co: &Company, id: i64) -> Res<(EInvoice, Vec
         preceding: match v["cancels"].as_i64() { Some(i) => text(c, "SELECT number FROM invoices WHERE id=?", params![i])?, None => String::new() },
         lines: items.iter().map(|i| {
             let rate = if mode == "regel" { i.rate } else { 0 };
-            Line { text: i.text.trim().into(), qty: dec_qty(i.qty), unit: unit_code(&i.unit).into(), price: dec(i.price), net: i.net(), category: category(rate).into(), rate }
+            // Der Einzelpreis darf nicht negativ sein (BR-27). Das Vorzeichen wandert deshalb in die Menge, der Betrag der Position bleibt gleich.
+            let (qty, price) = if i.price < 0 { (-i.qty, -i.price) } else { (i.qty, i.price) };
+            Line { text: i.text.trim().into(), qty: dec_qty(qty), unit: unit_code(&i.unit).into(), price: dec(price), net: i.net(), category: category(rate).into(), rate }
         }).collect(),
         taxes: t.taxes.iter().map(|(r, n, x)| Tax { category: category(*r).into(), rate: *r, base: *n, tax: *x, reason: reason(*r) }).collect(),
         line_total: t.net, net: t.net, tax: t.gross - t.net, gross: t.gross, due: t.gross,
@@ -838,12 +840,17 @@ pub fn analyze(rec: &dyn Recognizer, data: &[u8], mime: &str) -> Res<(Analysis, 
         let e = parse(data)?;
         let mut an = rec.analyze(&e.view(), "application/pdf")?;
         an.method = format!("E-Rechnung ({})", e.format_name());
+        an.unread.clear();
         return Ok((an, Some(e)));
     }
     let mut an = rec.analyze(data, mime)?;
     let e = if mime == "application/pdf" { embedded(data).map(|x| x.1) } else { None };
     if let Some(e) = &e {
         an.method = format!("E-Rechnung ({})", e.format_name());
+        // Die Werte stehen in den Daten, die Texterkennung wird nicht gebraucht
+        if !e.short_profile() {
+            an.unread.clear();
+        }
     }
     Ok((an, e.filter(|e| !e.short_profile())))
 }

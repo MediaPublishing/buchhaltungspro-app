@@ -4,7 +4,10 @@ const log = (t) => inv('script_log', { text: String(t) })
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 const $ = (s) => document.querySelector(s)
 const $$ = (s) => [...document.querySelectorAll(s)]
-const wait = async (f, what, ms = 15000) => { const t = Date.now(); for (;;) { const r = f(); if (r) return r; if (Date.now() - t > ms) throw new Error('Zeit abgelaufen: ' + what); await sleep(50) } }
+// Tauscht die App ein Element gerade aus, fehlt es kurz. Das zählt als „noch nicht so weit“. Bleibt es dabei, steht der Grund in der Meldung.
+const wait = async (f, what, ms = 15000) => { const t = Date.now(); for (;;) { let r, grund = ''; try { r = f() } catch (e) { grund = ` (${e.message})` } if (r) return r; if (Date.now() - t > ms) throw new Error('Zeit abgelaufen: ' + what + grund); await sleep(50) } }
+// Wartet auf eine Auskunft des Rechenkerns, denn Anzeige und Speichern sind nicht gleich schnell. Ob sie stimmt, prüft danach `check`.
+const until = async (f, ms = 15000) => { const t = Date.now(); while (!(await f()) && Date.now() - t < ms) await sleep(50) }
 const btn = (text, root = document) => [...root.querySelectorAll('button')].find((b) => b.textContent.includes(text) && !b.disabled)
 const click = async (text, sel) => { const b = await wait(() => btn(text, sel ? ($(sel) ?? document.createElement('i')) : document), 'Knopf ' + text); b.click(); await sleep(250) }
 // Prüfskripte schreiben die Befehlstaste, unter Windows ist das Strg
@@ -24,4 +27,15 @@ const step = async (name, f) => { try { await f() } catch (e) { bad++; await log
 const badge = (label) => +($$('aside nav button').find((x) => x.querySelector('span').textContent === label)?.querySelector('b')?.textContent ?? 0)
 window.addEventListener('error', (e) => e.message !== 'absichtlich' && log('FEHLER im Fenster: ' + e.message))
 window.addEventListener('unhandledrejection', (e) => log('FEHLER unbehandelt: ' + (e.reason?.message ?? e.reason)))
+// Die Frage nach der täglichen Suche und was der Rechenkern dazu weiß: offen, ja oder nein
+const updateFrage = () => $('.either')?.closest('.modal')
+// Das Fenster steht einen Augenblick früher da, als es den Fokus bekommt. So schnell drückt kein Mensch eine Taste.
+const updateFrageBereit = () => updateFrage()?.contains(document.activeElement) && updateFrage()
+const updateAntwort = async () => (await inv('update_status')).consent
+// Einstellungen lassen sich nicht speichern, bis `ende` läuft. Die Antwort sieht aus wie eine Absage des Rechenkerns.
+const speichernScheitert = () => {
+  const echt = window.fetch, s = { zahl: 0, ende: () => { window.fetch = echt } }
+  window.fetch = (u, o) => { const b = typeof o?.body === 'string' ? o.body : o?.body ? new TextDecoder().decode(o.body) : ''; if (!/setting\.set/.test(b)) return echt(u, o); s.zahl++; return sleep(400).then(() => new Response(JSON.stringify('Die Datenbank ist gerade gesperrt.'), { headers: { 'Content-Type': 'application/json', 'Tauri-Response': 'error' } })) }
+  return s
+}
 const end = async () => { await log(bad ? `ENDE mit ${bad} Fehlern` : 'ENDE ohne Fehler'); await sleep(200); await inv('view_ready') }

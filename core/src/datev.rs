@@ -1,7 +1,7 @@
 //! DATEV-Buchungsstapel als CSV.
 //!
-//! ANNAHME: Kopfzeile, Formatversion und die Felder ab Spalte 12 folgen dem allgemein bekannten Aufbau
-//! (EXTF 700, Kategorie 21, Version 13). Sie wurden nicht an der offiziellen Beschreibung geprüft.
+//! Aufbau (EXTF 700, Kategorie 21, Version 13) am 25.12.2026 mit Beschreibung und Musterdatei von DATEV verglichen (developer.datev.de).
+//! Nicht mit dem DATEV-Prüfprogramm geprüft und nicht in einer Kanzlei importiert.
 //! Die App weist darauf hin, die Datei vor echtem Einsatz mit der Steuerberatung zu testen.
 use crate::{
     db::{self, de, rows, Company, Res},
@@ -105,7 +105,7 @@ pub fn build(c: &Connection, co: &Company, from: &str, to: &str, locked_only: bo
     let mut journal_sum = 0;
     // Konto für Konto: Buchungen im Journal minus das, was ein Import aus der Datei buchen würde
     let mut diff: BTreeMap<String, Cents> = BTreeMap::new();
-    let entries = rows(c, "SELECT id, date, kind, text, reference, counter, locked FROM entries WHERE company_id=? AND date BETWEEN ? AND ? ORDER BY date, id", params![co.id, from, to])?;
+    let entries = rows(c, "SELECT id, date, CASE WHEN storno_of IS NOT NULL AND (SELECT kind FROM entries o WHERE o.id=entries.storno_of)='eroeffnung' THEN 'eroeffnung' ELSE kind END kind, text, reference, counter, locked FROM entries WHERE company_id=? AND date BETWEEN ? AND ? ORDER BY date, id", params![co.id, from, to])?;
     for en in entries {
         let s = |k: &str| en[k].as_str().unwrap_or("").to_string();
         let locked = en["locked"].as_i64() == Some(1);
@@ -200,7 +200,8 @@ pub fn build(c: &Connection, co: &Company, from: &str, to: &str, locked_only: bo
     let debit: Cents = records.iter().map(|r| r.amount).sum();
     let all_locked = !records.is_empty() && records.iter().all(|r| r.locked);
     let d = |s: &str| s.replace('-', "");
-    let title: String = if from[..7] == to[..7] { format!("Buchungen {}/{}", &from[5..7], &from[..4]) } else { format!("Buchungen {}-{}/{}", &from[5..7], &to[5..7], &from[..4]) };
+    // Die Bezeichnung im Kopf darf laut Musterdatei keinen Bindestrich enthalten
+    let title: String = if from[..7] == to[..7] { format!("Buchungen {}/{}", &from[5..7], &from[..4]) } else { format!("Buchungen {} bis {}/{}", &from[5..7], &to[5..7], &from[..4]) };
     let stamp = chrono::Local::now().format("%Y%m%d%H%M%S000").to_string();
     let header = [
         quote("EXTF"), "700".into(), "21".into(), quote("Buchungsstapel"), VERSION.into(), stamp, "".into(), quote("BP"), quote(""), quote(""), berater.clone(), mandant.clone(), format!("{}0101", &from[..4]), "4".into(),

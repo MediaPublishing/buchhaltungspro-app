@@ -172,6 +172,7 @@ fn check_datev(t: &T, chart: &str, raw: &[u8]) {
     assert_eq!(head.len(), 31);
     assert_eq!(&head[..5], &["\"EXTF\"", "700", "21", "\"Buchungsstapel\"", "13"]);
     assert_eq!(&head[10..16], &["1001", "101", "20260101", "4", "20261001", "20261231"]);
+    assert_eq!(head[16], "\"Buchungen 10 bis 12/2026\"", "in der Bezeichnung ist kein Bindestrich erlaubt");
     assert_eq!(head[26], format!("\"{}\"", &chart[3..]));
     let cols = lines[1].split(';').count();
     let mut saldo: std::collections::BTreeMap<String, i64> = Default::default();

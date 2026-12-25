@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react'
 import { useAction, useApp, useLoad } from '../app'
 import { date, dateTime, eur, money, periodRange, plural, today } from '../fmt'
 import { call, reveal, saveFile, SHOW_FILE, type Json, type OutFile } from '../host'
-import { AccountPicker, Button, Empty, Loading, Page, PeriodPicker, rowProps, Segmented, Tag } from '../ui'
+import { AccountPicker, Button, Empty, Loading, Page, PeriodPicker, rowProps, Segmented, Tag, Unchecked } from '../ui'
 
 /** Datei sichern, im Verlauf vermerken und den Weg dorthin anbieten */
 export function useExport() {
@@ -23,7 +23,7 @@ export function useExport() {
 const TABS: [string, string][] = [['euer', 'EÜR'], ['bwa', 'BWA'], ['susa', 'Summen und Salden'], ['ustva', 'Umsatzsteuer'], ['zm', 'EU-Meldung'], ['op', 'Offene Posten'], ['konto', 'Kontenblatt'], ['journal', 'Journal']]
 
 export function Reports() {
-  const { params, period, setPeriod, go, company, accounts } = useApp()
+  const { params, period, setPeriod, go, company, accounts, checks } = useApp()
   const [id, setId] = useState<string>(params?.id ?? 'euer')
   const [account, setAccount] = useState<string>(params?.account ?? '')
   const [back, setBack] = useState('')
@@ -51,6 +51,7 @@ export function Reports() {
       {!fresh ? <Loading error={error} /> : <article className="report">
         <header><h2>{r.title}</h2>
           {(id === 'ustva' || id === 'zm') && <Tag><Unplug size={11} />ELSTER noch nicht verbunden</Tag>}
+          {range.to >= '2027' && ['euer', 'bwa', 'susa', 'ustva'].includes(id) && checks.some((c) => c.id === 'steuer2027' && !c.checked) && <Tag tone="amber"><CircleAlert size={11} />2027 nicht amtlich geprüft</Tag>}
           {id === 'susa' && (r.meta.balanced ? <Tag tone="green"><CircleCheck size={11} />Soll und Haben sind gleich</Tag> : <Tag tone="red">Soll und Haben weichen ab</Tag>)}
         </header>
         {r.rows.length ? <table className={`report-table ${id}`}>
@@ -82,7 +83,7 @@ export function Export() {
         <section className="card span">
           <header className="card-head"><h2>DATEV-Buchungsstapel</h2><Tag><Unplug size={11} />DATEV noch nicht verbunden</Tag></header>
           <p>Du bekommst eine CSV-Datei, die deine Kanzlei importieren kann. Es wird nichts automatisch übertragen.</p>
-          <p className="notice"><CircleAlert size={15} />Aufbau und Steuerschlüssel sind nicht offiziell geprüft. Teste die Datei vor echtem Einsatz mit deiner Steuerberatung.</p>
+          <Unchecked id="datev" />
           <div className="filters"><Segmented label="Umfang" value={only} onChange={setOnly} options={[['1', 'Nur festgeschriebene'], ['', 'Alle Buchungen']]} /></div>
           {!d ? <Loading error={error} /> : <>
             {d.warnings.length > 0 && <ul className="warnings">{d.warnings.map((w: string) => <li key={w}><CircleAlert size={15} />{w}</li>)}</ul>}

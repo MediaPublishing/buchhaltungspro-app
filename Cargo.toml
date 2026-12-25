@@ -8,7 +8,7 @@ chrono = { version = "0.4", default-features = false, features = ["clock", "std"
 
 [package]
 name = "buchhaltungspro"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 license = "GPL-3.0-only"
 description = "Lokale Buchhaltung für kleine Unternehmen"
@@ -27,10 +27,18 @@ bp-core = { path = "core" }
 bp-recognition = { path = "recognition" }
 tauri = { version = "2", features = [] }
 tauri-plugin-dialog = "2"
+tauri-plugin-updater = "2.14"
 serde.workspace = true
 serde_json.workspace = true
 chrono.workspace = true
 base64 = "0.22"
+
+[dev-dependencies]
+tauri = { version = "2", features = ["test"] }
+minisign = "0.11"
+tar = "0.4"
+flate2 = "1"
+rusqlite = "0.37"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"

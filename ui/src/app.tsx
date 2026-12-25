@@ -15,9 +15,12 @@ export interface Ctx {
   company: Json
   companies: Json[]
   settings: Record<string, string>
+  /** Erst gespeichert, dann angezeigt. Meldet Fehler selbst. */
   setSetting: (k: string, v: string) => Promise<void>
   accounts: Account[]
   taxes: Tax[]
+  /** Was amtlich geprüft ist und was nicht, siehe core/src/pruefstand.rs */
+  checks: Json[]
   counts: { documents: number; transactions: number; setup: Setup }
   /** Stand der automatischen Sicherung */
   vault: Json

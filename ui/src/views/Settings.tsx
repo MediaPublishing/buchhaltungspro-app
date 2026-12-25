@@ -3,13 +3,14 @@ import { useState } from 'react'
 import { EXEMPT, useAction, useApp, useLoad, vatStatus, type Account } from '../app'
 import { dateTime, plural } from '../fmt'
 import { call, DEVICE, keyLabel, pickFolder, type Json } from '../host'
-import { AccountPicker, Button, Empty, Field, Loading, Modal, Page, rowProps, SearchInput, Segmented, Select, Tag, TextInput } from '../ui'
+import { AccountPicker, Button, Empty, Field, Loading, Modal, Page, rowProps, SearchInput, Segmented, Select, Tag, TextInput, Unchecked } from '../ui'
 import { useSamples } from './Inbox'
 import { openReport } from '../report'
 import { VaultCard } from './Vault'
+import { UpdateCard } from '../update'
 
 export const SHORTCUTS: [string, [string, string][]][] = [
-  ['Überall', [['⌘K', 'Suchen und springen'], ['⌘1 bis ⌘9', 'Bereich wechseln'], ['⌘O', 'Belege hochladen'], ['⌘I', 'Kontoauszug importieren'], ['⌘N', 'Neue Rechnung'], ['⌘,', 'Einstellungen'], ['⌘Z', 'Letzte Buchung zurücknehmen, solange der Hinweis zu sehen ist'], ['?', 'Diese Übersicht']]],
+  ['Überall', [['⌘K', 'Suchen und springen'], ['⌘1 bis ⌘9', 'Bereich wechseln'], ['⌘O', 'Belege hochladen'], ['⌘I', 'Kontoauszug importieren'], ['⌘N', 'Neue Rechnung'], ['⌘,', 'Einstellungen'], ['⌘Z', 'Letzte Buchung zurücknehmen, solange der Hinweis zu sehen ist'], ['F1', 'Hilfe zum aktuellen Bildschirm'], ['?', 'Diese Übersicht']]],
   ['Belegeingang', [['↑ ↓', 'Beleg wechseln'], ['⌥↑ ⌥↓', 'Beleg wechseln, auch aus einem Feld heraus'], ['↩', 'In die Felder springen'], ['⇥', 'Nächstes Feld'], ['A', 'Konto ändern'], ['⌘↩', 'Buchen und weiter zum nächsten'], ['⌘⌫', 'Beleg verwerfen'], ['Esc', 'Feld verlassen']]],
   ['Aufgaben', [['↑ ↓', 'Zahlung wechseln'], ['↩', 'Obersten Vorschlag annehmen']]],
 ]
@@ -49,6 +50,7 @@ function Chart() {
     {add && <Modal title="Konto anlegen" onClose={() => setAdd(null)} foot={<><Button onClick={() => setAdd(null)}>Abbrechen</Button><Button kind="primary" busy={busy} onClick={save}>Anlegen</Button></>}><div className="grid2">
       <Field label="Nummer">{(id) => <TextInput id={id} live inputMode="numeric" maxLength={4} value={add.no} onCommit={(v) => setAdd((x: Json) => ({ ...x, no: v }))} />}</Field><Field label="Bezeichnung">{(id) => <TextInput id={id} live value={add.name} onCommit={(v) => setAdd((x: Json) => ({ ...x, name: v }))} />}</Field>
       <Field wide label="Ähnlich wie" hint="Das Vorbild bestimmt, wo das neue Konto in EÜR und BWA steht.">{(id) => <AccountPicker id={id} value={add.like} onChange={(a: Account) => setAdd((x: Json) => ({ ...x, like: a.no }))} />}</Field></div></Modal>}
+    <Unchecked id="steuer2027" />
     <div className="filters"><SearchInput value={q} onChange={setQ} placeholder="Nummer oder Bezeichnung" /><Tag>{company.chart}</Tag><i className="grow" /><Button icon={<Plus size={15} />} onClick={() => setAdd({ no: '', name: '', like: '' })}>Konto anlegen</Button></div>
     <table className="list"><thead><tr><th>Konto</th><th>Bezeichnung</th><th>Art</th><th>Steuer</th><th className="r">Buchungen</th></tr></thead><tbody>{list.map((a) => <tr key={a.no} {...rowProps(() => go('reports', { id: 'konto', account: a.no }))}><td className="num"><b>{a.no}</b></td><td>{a.name}{a.custom ? <Tag tone="blue">eigenes</Tag> : null}</td><td className="soft">{KINDS[a.kind]}</td><td className="soft">{a.auto ? 'fest hinterlegt' : ''}</td><td className="r num">{a.used || ''}</td></tr>)}</tbody></table>
   </>
@@ -68,18 +70,20 @@ function Rules() {
 }
 
 function Data() {
-  const { toast, company, companies, switchCompany } = useApp()
+  const { toast, company, companies, switchCompany, go } = useApp()
   const { run, busy } = useAction()
   const samples = useSamples()
   const demo = (chart: string) => run(async () => { const r = await call('company.create', { demo: true, chart }); await switchCompany(r.id); toast(`Neue Demo-Firma mit ${chart} angelegt.`) })
   return <>
     <VaultCard />
+    <section className="card"><h2>Umstieg von einem anderen Programm</h2><p>Übernimm Kontakte, Anfangsbestände, offene Posten und Buchungen aus CSV, Excel oder einem DATEV-Buchungsstapel. Du siehst vorher alles in einer Vorschau und kannst den Import zurücknehmen.</p><Button icon={<FolderInput size={15} />} onClick={() => go('umstieg')}>Daten übernehmen</Button></section>
     <section className="card"><h2>So gehen wir mit deinen Daten um</h2><ul className="facts">
       <li>Die Buchhaltung liegt in einer Datei auf diesem {DEVICE}. Es gibt kein Konto bei uns und keine Nutzungsstatistik.</li>
-      <li>Die Texterkennung läuft lokal. Den {DEVICE} verlässt nur, was du selbst einschaltest oder sendest: die verschlüsselte Sicherung und deine Rückmeldungen.</li>
+      <li>Die Texterkennung läuft lokal. Ins Internet gehen nur die verschlüsselte Sicherung und Rückmeldungen, wenn du sie einschaltest oder abschickst, und die Suche nach Updates. Von selbst sucht die App nur, wenn du zugestimmt hast, und höchstens einmal am Tag. Das änderst du unten.</li>
       <li>Sicherungen werden vor dem Ablegen verschlüsselt (XChaCha20-Poly1305, Schlüssel aus deinem Kennwort mit Argon2id).</li>
       <li>Buchungsbelege bewahrst du acht Jahre auf, Bücher und Abschlüsse zehn. Lösche deshalb alte Sicherungen nicht von Hand.</li>
     </ul><p className="soft">Das hilft dir bei der DSGVO, ersetzt aber weder dein Verzeichnis der Verarbeitungen noch den Vertrag mit deinem Cloud-Dienst.</p></section>
+    <UpdateCard />
     <Feedback />
     <section className="card"><h2>Ausprobieren</h2><p>Die Beispieldateien sind frei erfunden: Belege, ein Kassenbon als Foto und Kontoauszüge als CSV und CAMT.053.</p><div className="row"><Button busy={samples.busy} onClick={samples.save}>Beispieldateien sichern</Button><Button busy={busy} onClick={() => demo('SKR03')}>Frische Demo mit SKR03</Button><Button busy={busy} onClick={() => demo('SKR04')}>Frische Demo mit SKR04</Button></div><p className="soft">Du hast {companies.length} {companies.length === 1 ? 'Firma' : 'Firmen'}, aktiv ist {company.name}.</p></section>
   </>
@@ -100,7 +104,7 @@ function InboxFolder() {
   const { settings, company, bump, toast } = useApp()
   const { run, busy } = useAction()
   const dir = settings[`inbox:${company.id}`] ?? ''
-  const scan = async () => { const r = await call('inbox.scan'); bump(); toast(r.failed?.length ? `${r.failed[0].name}: ${r.failed[0].reason}` : r.added ? `${plural(r.added, 'Beleg', 'Belege')} übernommen.` : 'Nichts Neues im Belegordner.', { error: !!r.failed?.length }) }
+  const scan = async () => { const r = await call('inbox.scan'); bump(); toast(r.failed?.length ? `${r.failed[0].name}: ${r.failed[0].reason}` : r.added ? `${plural(r.added, 'Beleg', 'Belege')} übernommen.${r.unread ? ` ${r.unread} davon nicht ganz gelesen, das startest du im Belegeingang noch einmal.` : ''}` : 'Nichts Neues im Belegordner.', { error: !!r.failed?.length || r.unread > 0 }) }
   const pick = () => run(async () => { const path = await pickFolder(); if (path) { await call('inbox.set', { path }); await scan() } })
   return <section className="card"><header className="card-head"><h2>Belegordner</h2>{dir ? <Tag tone="green">aktiv</Tag> : <Tag>aus</Tag>}</header>
     <p>Lege Belege in einen Ordner und sie erscheinen im Eingang. Liegt der Ordner in deinem Cloud-Dienst, kannst du sie vom Telefon aus dort speichern. Übernommene Dateien wandern in den Unterordner „Übernommen“.</p>

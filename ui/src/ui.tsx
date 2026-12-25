@@ -1,4 +1,4 @@
-import { ChevronLeft, ChevronRight, Search, X } from 'lucide-react'
+import { ChevronLeft, ChevronRight, CircleAlert, CircleHelp, Search, X } from 'lucide-react'
 import { createContext, useContext, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
 import { radioKeys, radioTab, useApp, vatStatus, type Account } from './app'
 import { date, eur, MONTHS, money, parseDate, parseMoney, periodLabel, type Period } from './fmt'
@@ -20,11 +20,20 @@ export const IconButton = ({ label, children, ...p }: { label: string; children:
   <button type="button" aria-label={label} title={label} {...p} className={`icon-btn ${p.className ?? ''}`}>{children}</button>
 )
 
+/** Öffnet die Hilfe zum aktuellen Bildschirm. Den Dialog zeigt main.tsx. */
+export const HelpButton = () => <IconButton className="help-btn" label="Hilfe zu diesem Bildschirm" onClick={() => window.dispatchEvent(new CustomEvent('bp-help', { detail: {} }))}><CircleHelp size={18} /></IconButton>
+
+/** Hinweis, solange kein Prüfbeleg vorliegt. Text und Stand kommen aus dem Rechenkern (pruefstand.rs). */
+export function Unchecked({ id }: { id: 'xrechnung' | 'sepa' | 'datev' | 'steuer2027' }) {
+  const c = useApp().checks.find((x) => x.id === id)
+  return !c || c.checked ? null : <p className="notice" data-check={id}><CircleAlert size={15} />{c.open}</p>
+}
+
 export const Page = ({ title, sub, actions, children, wide }: { title: string; sub?: ReactNode; actions?: ReactNode; children: ReactNode; wide?: boolean }) => (
   <section className={`page ${wide ? 'wide' : ''}`}>
     <header className="page-head" data-tauri-drag-region>
       <div data-tauri-drag-region><h1 data-tauri-drag-region>{title}</h1>{sub && <p className="sub">{sub}</p>}</div>
-      <div className="actions">{actions}</div>
+      <div className="actions">{actions}<HelpButton /></div>
     </header>
     <div className="page-body">{children}</div>
   </section>
@@ -230,7 +239,8 @@ export function Modal({ title, children, onClose, foot, size = '' }: { title: st
   useEffect(() => {
     const prev = document.activeElement as HTMLElement
     const first = ref.current?.querySelector<HTMLElement>('.modal-body input:not([type=file]), .modal-body select, .modal-body textarea, .modal-foot .primary')
-    first?.focus()
+    // Ohne Eingabe und Hauptknopf ist nichts vorausgewählt, die Tabulatortaste beginnt trotzdem im Fenster
+    ;(first ?? ref.current)?.focus()
     const key = (e: KeyboardEvent) => {
       if (e.key === 'Escape') { e.preventDefault(); close.current() }
       if (e.key === 'Enter' && mod(e)) { (document.activeElement as HTMLElement)?.blur(); setTimeout(() => ref.current?.querySelector<HTMLButtonElement>('.modal-foot .primary, .modal-foot .danger')?.click(), 30) }
@@ -238,6 +248,8 @@ export function Modal({ title, children, onClose, foot, size = '' }: { title: st
         const f = [...ref.current!.querySelectorAll<HTMLElement>('button,input,select,textarea,summary')].filter((x) => !x.hasAttribute('disabled') && x.offsetParent)
         const at = f.indexOf(document.activeElement as HTMLElement)
         if (e.shiftKey && at <= 0) { e.preventDefault(); f[f.length - 1]?.focus() } else if (!e.shiftKey && at === f.length - 1) { e.preventDefault(); f[0]?.focus() }
+        // Der Mac überspringt Knöpfe, solange die Tastaturnavigation im System aus ist
+        else if (!e.defaultPrevented) { const to = f[at + (e.shiftKey ? -1 : 1)]; if (to?.tagName === 'BUTTON' && to.tabIndex >= 0) { e.preventDefault(); to.focus() } }
       }
     }
     window.addEventListener('keydown', key)
@@ -245,7 +257,7 @@ export function Modal({ title, children, onClose, foot, size = '' }: { title: st
   }, [])
   return (
     <div className="scrim" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose() }}>
-      <div className={`modal ${size}`} role="dialog" aria-modal="true" aria-label={title} ref={ref}>
+      <div className={`modal ${size}`} role="dialog" aria-modal="true" aria-label={title} tabIndex={-1} ref={ref}>
         <header><h2>{title}</h2><IconButton label="Schließen" onClick={onClose}><X size={17} /></IconButton></header>
         <div className="modal-body">{children}</div>
         {foot && <footer className="modal-foot">{foot}</footer>}

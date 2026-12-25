@@ -23,7 +23,7 @@ impl Recognizer for Zeilen {
                 .collect(),
             None => vec![],
         };
-        Ok(Analysis { pages: vec![PageImage { mime: "image/png".into(), width: 10, height: 14, bytes: vec![1] }], page_count: 1, lines, method: "Test".into() })
+        Ok(Analysis { pages: vec![PageImage { mime: "image/png".into(), width: 10, height: 14, bytes: vec![1] }], page_count: 1, lines, method: "Test".into(), ..Default::default() })
     }
 }
 

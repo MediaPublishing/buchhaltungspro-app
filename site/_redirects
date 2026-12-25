@@ -1,3 +1,3 @@
 # Bei jeder neuen Version beide Ziele anpassen. Nicht releases/latest nehmen, das übergeht Vorabversionen.
-/download/mac https://github.com/MediaPublishing/buchhaltungspro-app/releases/download/v0.1.0/Buchhaltungspro-0.1.0-arm64.dmg 302
-/download/windows https://github.com/MediaPublishing/buchhaltungspro-app/releases/download/v0.1.0/Buchhaltungspro-Setup.exe 302
+/download/mac https://github.com/MediaPublishing/buchhaltungspro-app/releases/download/v0.2.0/Buchhaltungspro-0.2.0-arm64.dmg 302
+/download/windows https://github.com/MediaPublishing/buchhaltungspro-app/releases/download/v0.2.0/Buchhaltungspro-Setup.exe 302

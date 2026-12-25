@@ -25,8 +25,7 @@ pub fn context(c: &Connection, co: &Company) -> Res<Context> {
 }
 
 pub fn store_file(c: &Connection, co: &Company, name: &str, mime: &str, bytes: &[u8], an: &Analysis) -> Res<i64> {
-    let sha = Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect::<String>();
-    exec(c, "INSERT INTO files(company_id, sha256, name, mime, bytes, page_count, created) VALUES(?,?,?,?,?,?,?)", params![co.id, sha, name, mime, bytes, an.page_count as i64, db::now()])?;
+    exec(c, "INSERT INTO files(company_id, sha256, name, mime, bytes, page_count, created) VALUES(?,?,?,?,?,?,?)", params![co.id, sha(bytes), name, mime, bytes, an.page_count as i64, db::now()])?;
     let id = c.last_insert_rowid();
     for (i, p) in an.pages.iter().enumerate() {
         exec(c, "INSERT INTO pages(file_id, page, mime, width, height, bytes) VALUES(?,?,?,?,?,?)", params![id, i as i64, p.mime, p.width, p.height, p.bytes])?;
@@ -34,23 +33,19 @@ pub fn store_file(c: &Connection, co: &Company, name: &str, mime: &str, bytes: &
     Ok(id)
 }
 
-fn meta(x: &Extracted) -> Value {
-    json!({ "fields": x.fields, "taxes": x.taxes, "reverse_charge": x.reverse_charge, "exempt": x.exempt })
+fn sha(bytes: &[u8]) -> String {
+    Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect()
 }
 
-pub fn import(c: &Connection, co: &Company, name: &str, mime: &str, bytes: &[u8], an: &Analysis, direction: Option<&str>) -> Res<Value> {
-    import_with(c, co, name, mime, bytes, an, None, direction)
+/// Dieselbe Datei liegt schon als Beleg vor, gelesen oder nicht. Verworfene zählen nicht.
+pub fn known(c: &Connection, co: &Company, name: &str, bytes: &[u8]) -> Res<Option<Value>> {
+    let d = row(c, "SELECT d.id FROM documents d JOIN files f ON f.id=d.file_id WHERE d.company_id=? AND f.sha256=? AND d.status<>'verworfen'", params![co.id, sha(bytes)])?;
+    Ok(d.map(|d| json!({ "id": d["id"], "duplicate": true, "name": name })))
 }
 
-/// Nimmt einen Beleg auf. Liegt eine E-Rechnung vor, gelten ihre Daten statt der Texterkennung.
-#[allow(clippy::too_many_arguments)]
-pub fn import_with(c: &Connection, co: &Company, name: &str, mime: &str, bytes: &[u8], an: &Analysis, e_invoice: Option<&EInvoice>, direction: Option<&str>) -> Res<Value> {
-    let sha = Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect::<String>();
-    if let Some(d) = row(c, "SELECT d.id, d.status, d.partner FROM documents d JOIN files f ON f.id=d.file_id WHERE d.company_id=? AND f.sha256=? AND d.status<>'verworfen'", params![co.id, sha])? {
-        return Ok(json!({ "id": d["id"], "duplicate": true, "name": name }));
-    }
-    let ctx = context(c, co)?;
-    let seen = extract::extract(&an.lines, &ctx);
+/// Werte eines Belegs und alles, was die Oberfläche dazu zeigt. Eine E-Rechnung geht vor der Texterkennung.
+fn read(ctx: &Context, mime: &str, an: &Analysis, e_invoice: Option<&EInvoice>) -> (Extracted, Value) {
+    let seen = extract::extract(&an.lines, ctx);
     let mut problems = vec![];
     let x = match e_invoice {
         None => seen,
@@ -61,24 +56,110 @@ pub fn import_with(c: &Connection, co: &Company, name: &str, mime: &str, bytes: 
             if let Some(g) = shown.filter(|g| mime != "application/xml" && g.abs() != e.gross.abs() && g.abs() != e.due.abs()) {
                 problems.push(format!("Im PDF steht {} €, in den Daten der E-Rechnung {} €. Es gelten die Daten, frag im Zweifel beim Lieferanten nach.", money::fmt(g), money::fmt(e.gross)));
             }
-            e.extracted(&ctx, Some(seen))
+            e.extracted(ctx, Some(seen))
         }
     };
+    let mut meta = json!({ "fields": x.fields, "taxes": x.taxes, "reverse_charge": x.reverse_charge, "exempt": x.exempt });
+    if let Some(e) = e_invoice {
+        meta["einvoice"] = json!({ "format": e.format_name(), "syntax": e.syntax, "profile": e.profile, "problems": problems, "lines": e.lines, "buyer": e.buyer.name });
+    }
+    if !an.unread.is_empty() {
+        let next = if an.lines.is_empty() { "Das Original ist gespeichert. Lies den Beleg noch einmal oder trage die Felder selbst ein." } else { "Ein Teil der Seiten fehlt. Vergleiche die Felder mit dem Original oder lies den Beleg noch einmal." };
+        meta["unread"] = json!(format!("{} {next}", an.unread));
+    }
+    (x, meta)
+}
+
+fn method(an: &Analysis) -> &str {
+    match (an.unread.is_empty(), an.lines.is_empty()) {
+        (true, _) => &an.method,
+        (false, true) => "nicht gelesen",
+        (false, false) => "teilweise gelesen",
+    }
+}
+
+pub fn import(c: &Connection, co: &Company, name: &str, mime: &str, bytes: &[u8], an: &Analysis, direction: Option<&str>) -> Res<Value> {
+    import_with(c, co, name, mime, bytes, an, None, direction)
+}
+
+/// Nimmt einen Beleg auf. Liegt eine E-Rechnung vor, gelten ihre Daten statt der Texterkennung.
+#[allow(clippy::too_many_arguments)]
+pub fn import_with(c: &Connection, co: &Company, name: &str, mime: &str, bytes: &[u8], an: &Analysis, e_invoice: Option<&EInvoice>, direction: Option<&str>) -> Res<Value> {
+    if let Some(d) = known(c, co, name, bytes)? {
+        return Ok(d);
+    }
+    let (x, meta) = read(&context(c, co)?, mime, an, e_invoice);
     let direction = direction.map(str::to_string).unwrap_or_else(|| if x.outgoing { "ausgang".into() } else { "eingang".into() });
     let file = store_file(c, co, name, mime, bytes, an)?;
     let sg = suggest::suggest(c, co, &suggest::Input { direction: &direction, contact_id: x.contact_id, partner: x.get("partner"), text: &x.text, gross: x.gross(), taxes: &x.taxes, reverse_charge: &x.reverse_charge })?;
     let tax_amount: Cents = x.get("tax_amount").parse().unwrap_or(0);
-    let mut meta = meta(&x);
-    if let Some(e) = e_invoice {
-        meta["einvoice"] = json!({ "format": e.format_name(), "syntax": e.syntax, "profile": e.profile, "problems": problems, "lines": e.lines, "buyer": e.buyer.name });
-    }
     exec(c, "INSERT INTO documents(company_id, file_id, direction, contact_id, partner, number, doc_date, service_date, due_date, gross, tax_amount, tax_rate, iban, vat_id, paid_by, read_method, raw_partner, full_text, fields_json, suggestion_json, positions_json, created)
         VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
         params![co.id, file, direction, x.contact_id, x.get("partner"), x.get("number"), x.get("doc_date"), x.get("service_date"), x.get("due_date"), x.gross(), tax_amount, x.get("tax_rate"),
-            x.get("iban"), x.get("vat_id"), if x.paid_cash { "kasse" } else { "offen" }, an.method, x.raw_partner, x.text, meta.to_string(), json!(sg).to_string(), json!(sg.positions).to_string(), db::now()])?;
+            x.get("iban"), x.get("vat_id"), if x.paid_cash { "kasse" } else { "offen" }, method(an), x.raw_partner, x.text, meta.to_string(), json!(sg).to_string(), json!(sg.positions).to_string(), db::now()])?;
     let id = c.last_insert_rowid();
-    audit(c, co.id, "hochgeladen", "beleg", id, &format!("Beleg „{name}“ hochgeladen, gelesen per {}", an.method), json!({ "partner": x.get("partner"), "gross": x.gross() }))?;
-    Ok(json!({ "id": id, "duplicate": false, "name": name }))
+    let how = if an.unread.is_empty() { format!("gelesen per {}", an.method) } else { method(an).into() };
+    audit(c, co.id, "hochgeladen", "beleg", id, &format!("Beleg „{name}“ hochgeladen, {how}"), json!({ "partner": x.get("partner"), "gross": x.gross() }))?;
+    Ok(json!({ "id": id, "duplicate": false, "name": name, "unread": !an.unread.is_empty() }))
+}
+
+/// Das Original eines Belegs, den die Texterkennung nicht lesen konnte
+pub fn unread_file(c: &Connection, co: &Company, id: i64) -> Res<(String, Vec<u8>)> {
+    let d = row(c, "SELECT status, fields_json, file_id FROM documents WHERE id=? AND company_id=?", params![id, co.id])?.ok_or("Beleg nicht gefunden.")?;
+    if d["status"] != "neu" || !d["fields"]["unread"].is_string() {
+        return Err("Dieser Beleg ist schon gelesen oder gebucht.".into());
+    }
+    c.query_row("SELECT mime, bytes FROM files WHERE id=? AND company_id=?", params![d["file_id"].as_i64(), co.id], |r| Ok((r.get(0)?, r.get(1)?))).map_err(e)
+}
+
+/// Trägt ein, was ein neuer Leseversuch gebracht hat. Was jemand inzwischen von Hand eingetragen hat, bleibt stehen.
+pub fn reread(c: &Connection, co: &Company, id: i64, mime: &str, an: &Analysis, e_invoice: Option<&EInvoice>) -> Res<Value> {
+    // In der Zwischenzeit gebucht oder verworfen? Dann bleibt alles, wie es ist.
+    unread_file(c, co, id)?;
+    if !an.unread.is_empty() {
+        return get(c, co, id);
+    }
+    let old = row(c, "SELECT direction, partner, number, doc_date, service_date, due_date, gross, tax_amount, tax_rate, paid_by, touched, fields_json FROM documents WHERE id=?", params![id])?.unwrap_or_default();
+    let (x, meta) = read(&context(c, co)?, mime, an, e_invoice);
+    let before = |k: &str| old["fields"]["fields"][k]["value"].as_str().unwrap_or("").to_string();
+    let mut by_hand = old["touched"] == 1 || old["direction"] != "eingang" || old["paid_by"] != "offen";
+    for k in ["partner", "number", "doc_date", "service_date", "due_date", "tax_rate"] {
+        if old[k].as_str().unwrap_or("") != before(k) {
+            by_hand = true;
+            continue;
+        }
+        exec(c, &format!("UPDATE documents SET {k}=? WHERE id=?"), params![x.get(k), id])?;
+        if k == "partner" {
+            exec(c, "UPDATE documents SET contact_id=? WHERE id=?", params![x.contact_id, id])?;
+        }
+    }
+    for k in ["gross", "tax_amount"] {
+        let cents = |s: &str| s.parse::<Cents>().unwrap_or(0);
+        if old[k].as_i64().unwrap_or(0) != cents(&before(k)) {
+            by_hand = true;
+            continue;
+        }
+        exec(c, &format!("UPDATE documents SET {k}=? WHERE id=?"), params![cents(x.get(k)), id])?;
+    }
+    if !by_hand {
+        exec(c, "UPDATE documents SET direction=?, paid_by=? WHERE id=?", params![if x.outgoing { "ausgang" } else { "eingang" }, if x.paid_cash { "kasse" } else { "offen" }, id])?;
+    }
+    exec(c, "UPDATE documents SET iban=?, vat_id=?, raw_partner=?, full_text=?, read_method=?, fields_json=? WHERE id=?", params![x.get("iban"), x.get("vat_id"), x.raw_partner, x.text, an.method, meta.to_string(), id])?;
+    if !resuggest(c, co, id)? {
+        follow_gross(c, co, id)?;
+    }
+    audit(c, co.id, "gelesen", "beleg", id, &format!("Beleg {} noch einmal gelesen per {}", label(&load(c, co, id)?), an.method), Value::Null)?;
+    get(c, co, id)
+}
+
+/// Von Hand kontiert: bei nur einer Zeile den Betrag mitziehen
+fn follow_gross(c: &Connection, co: &Company, id: i64) -> Res<()> {
+    let mut now = load(c, co, id)?;
+    if now.positions.len() == 1 {
+        now.positions[0].gross = now.gross;
+        exec(c, "UPDATE documents SET positions_json=? WHERE id=?", params![json!(now.positions).to_string(), id])?;
+    }
+    Ok(())
 }
 
 pub struct Doc {
@@ -300,12 +381,7 @@ pub fn update(c: &Connection, co: &Company, id: i64, patch: &Value) -> Res<Value
         }
     } else if only_note {
     } else if !resuggest(c, co, id)? && patch.get("gross").is_some() {
-        // Von Hand kontiert: bei nur einer Zeile den Betrag mitziehen
-        let mut now = load(c, co, id)?;
-        if now.positions.len() == 1 {
-            now.positions[0].gross = now.gross;
-            exec(c, "UPDATE documents SET positions_json=? WHERE id=?", params![json!(now.positions).to_string(), id])?;
-        }
+        follow_gross(c, co, id)?;
     }
     if !changes.is_empty() {
         let names: Vec<&str> = changes.iter().filter_map(|x| x["field"].as_str()).collect();
@@ -513,6 +589,9 @@ pub fn unbook(c: &Connection, co: &Company, id: i64) -> Res<Value> {
     if d.invoice_id.is_some() {
         return Err("Diese Rechnung hast du hier geschrieben. Storniere sie unter Rechnungen.".into());
     }
+    if text(c, "SELECT read_method FROM documents WHERE id=?", params![id])? == "umstieg" {
+        return Err("Dieser Posten stammt aus einem anderen Programm. Storniere ihn oder nimm den ganzen Import unter Umstieg zurück.".into());
+    }
     if int(c, "SELECT locked FROM entries WHERE id=?", params![entry])? == 1 {
         return Err("Die Buchung ist festgeschrieben und lässt sich nur stornieren.".into());
     }
@@ -579,7 +658,8 @@ pub fn list(c: &Connection, co: &Company, p: &Value) -> Res<Value> {
         let need = ["partner", "doc_date", "gross", "tax_rate"];
         let low: Vec<&str> = need.iter().copied().filter(|k| d["fields"]["fields"][*k]["confidence"].as_i64().unwrap_or(0) < 80).collect();
         let empty = d["partner"] == "" || d["doc_date"] == "" || d["gross"] == 0;
-        let clear = d["status"] == "neu" && !empty && low.is_empty() && d["suggestion"]["confidence"].as_i64().unwrap_or(0) >= 76;
+        d["unread"] = json!(d["fields"]["unread"].is_string());
+        let clear = d["status"] == "neu" && d["unread"] == false && !empty && low.is_empty() && d["suggestion"]["confidence"].as_i64().unwrap_or(0) >= 76;
         // Was im Beleg einen Hinweis zeigt, bestätigt ein Mensch einzeln
         d["safe"] = json!(clear && get(c, co, d["id"].as_i64().unwrap_or(0))?["warnings"].as_array().is_some_and(|w| w.is_empty()));
         d["fields"] = Value::Null;

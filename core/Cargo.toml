@@ -1,8 +1,7 @@
 [package]
 name = "bp-core"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
-license = "GPL-3.0-only"
 description = "Kernlogik: Steuer, Buchung, Abgleich, Auswertung, Export. Ohne Oberfläche."
 
 [dependencies]
@@ -16,9 +15,15 @@ base64 = "0.22"
 roxmltree = "0.20"
 # E-Rechnung: XML aus ZUGFeRD-PDFs holen
 lopdf = { version = "0.42", default-features = false }
+# Akzente für SEPA-Datei und GiroCode auf Grundbuchstaben zurückführen
+unicode-normalization = "0.1"
 # GiroCode auf Rechnungen
 qrcodegen = "1.8"
 # Verschlüsselte Sicherung: Argon2id für das Passwort, XChaCha20-Poly1305 für den Inhalt
 argon2 = "0.5"
 chacha20poly1305 = "0.10"
 getrandom = "0.3"
+# Umstieg: Excel-Dateien (XLSX) lesen
+calamine = "0.41"
+# Umstieg: ZIP mit DATEV-Export lesen
+zip = { version = "9", default-features = false, features = ["deflate"] }

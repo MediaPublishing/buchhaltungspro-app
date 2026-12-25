@@ -1,0 +1,186 @@
+{
+  "fassung": 1,
+  "bildschirme": {
+    "start": {
+      "titel": "Erster Start",
+      "kurz": "Fünf kurze Fragen richten deine Firma ein. Alles lässt sich später in den Einstellungen ändern, nur der Kontenrahmen bleibt fest.",
+      "schritte": ["Wenn du unsicher bist, klicke auf „Weiß ich nicht“. Dann steht dort, wo du die Antwort findest.", "Mit den Beispielen übst du in einer erfundenen Firma. Deine eigene legst du danach an."],
+      "faq": ["kontenrahmen", "kleinunternehmer", "demo"]
+    },
+    "home": {
+      "titel": "Übersicht",
+      "kurz": "Hier siehst du, was heute ansteht, wie der Monat läuft und wer noch Geld schuldet.",
+      "schritte": ["Die Zeile oben führt zu Belegen und Zahlungen, die auf dich warten.", "Ein Klick auf einen Balken wählt den Monat.", "Bei einer neuen Firma stehen hier die ersten Schritte, bis alles Wichtige eingerichtet ist."],
+      "faq": ["einnahmen-ueberschuss", "umstieg", "belege-hochladen"]
+    },
+    "inbox": {
+      "titel": "Belegeingang",
+      "kurz": "Jeder neue Beleg landet hier. Ich habe ihn schon gelesen und schlage eine Buchung vor.",
+      "schritte": ["Vergleiche die Felder rechts mit dem Beleg. Gelb markiert ist die Stelle, an der ich den Wert gefunden habe.", "Passt das Konto nicht, wähle ein anderes. Ich merke es mir für diesen Lieferanten.", "Mit „Buchen“ geht es zum nächsten Beleg. Gehört er nicht in die Buchhaltung, klicke auf „Verwerfen“."],
+      "faq": ["belege-hochladen", "beleg-falsch-gelesen", "beleg-nicht-gelesen", "konto-finden", "buchung-zuruecknehmen", "doppelte-belege"]
+    },
+    "tasks": {
+      "titel": "Aufgaben",
+      "kurz": "Hier stehen Zahlungen, die ich keinem Beleg sicher zuordnen konnte, und überfällige Rechnungen.",
+      "schritte": ["Wähle links eine Zahlung. Rechts stehen passende Belege mit Begründung.", "Fehlt der Beleg, lade ihn hoch. Danach taucht er als Vorschlag auf.", "Gibt es keinen Beleg, zum Beispiel bei Bankgebühren, buche ohne Beleg auf ein Konto."],
+      "faq": ["zahlung-ohne-beleg", "teilzahlung", "konto-finden"]
+    },
+    "bank": {
+      "titel": "Bank",
+      "kurz": "Deine Bankkonten mit allen eingelesenen Umsätzen und ihrer Zuordnung.",
+      "schritte": ["Lade den Auszug im Online-Banking als CAMT.053 oder CSV herunter und importiere ihn hier.", "Ein Klick auf eine Zeile zeigt, warum die Zahlung so zugeordnet ist. Dort löst du sie auch wieder.", "Umsätze, die du schon eingelesen hast, erkenne ich und überspringe sie."],
+      "faq": ["kontoauszug", "bank-verbinden", "banksaldo", "zahlung-ohne-beleg"]
+    },
+    "pay": {
+      "titel": "Rechnungen bezahlen",
+      "kurz": "Du wählst offene Lieferantenrechnungen aus und bekommst eine Datei für dein Online-Banking. Buchhaltungspro überweist nichts.",
+      "schritte": ["Wähle die Rechnungen und den Ausführungstag, dann sichere die Zahlungsdatei.", "Lade die Datei im Online-Banking hoch und gib sie dort frei.", "Für eine einzelne Rechnung geht auch der GiroCode mit deiner Banking-App."],
+      "faq": ["sepa", "lateinische-schreibweise", "iban-geaendert", "nicht-geprueft"]
+    },
+    "docs": {
+      "titel": "Belege",
+      "kurz": "Alle Belege an einem Ort, mit Status und offenem Betrag.",
+      "schritte": ["Suche nach Name, Nummer oder Betrag, oder filtere nach dem Status.", "Ein Klick öffnet den Beleg mit Buchung, Zahlungen und Verlauf."],
+      "faq": ["belege-hochladen", "buchung-zuruecknehmen", "aufbewahren"]
+    },
+    "doc": {
+      "titel": "Beleg",
+      "kurz": "Links das Original, rechts die Angaben, die Buchung und die Zahlungen dazu.",
+      "schritte": ["Eine Buchung nimmst du zurück, solange sie nicht festgeschrieben ist. Danach geht nur noch Stornieren.", "Unter „Zahlungen“ löst du eine falsche Zuordnung.", "Im Verlauf steht jede Änderung mit Zeitpunkt."],
+      "faq": ["buchung-zuruecknehmen", "festschreiben", "teilzahlung"]
+    },
+    "invoices": {
+      "titel": "Rechnungen",
+      "kurz": "Deine Rechnungen und Angebote, vom Entwurf bis zur Zahlung.",
+      "schritte": ["Schreibe eine neue Rechnung oder ein Angebot. Solange es ein Entwurf ist, kannst du alles ändern.", "Ist eine Rechnung überfällig, öffnest du sie und sicherst dort die Zahlungserinnerung als PDF.", "Für feste Beträge legst du unter „Wiederkehrend“ eine Vorlage an."],
+      "faq": ["rechnung-aendern", "e-rechnung", "rechnung-verschicken", "mahnen"]
+    },
+    "invoice": {
+      "titel": "Rechnung schreiben",
+      "kurz": "Links die Angaben, rechts siehst du die fertige Rechnung. Der Entwurf speichert sich von selbst.",
+      "schritte": ["Wähle einen Kunden und trage die Positionen ein.", "Mit „Rechnung stellen“ bekommt sie ihre Nummer und wird gebucht. Danach lässt sie sich nur noch stornieren.", "Sichere sie als PDF oder XRechnung und verschicke sie aus deinem Mailprogramm."],
+      "faq": ["rechnung-aendern", "e-rechnung", "rechnung-verschicken", "steuersatz-ausland", "nicht-geprueft"]
+    },
+    "recurring": {
+      "titel": "Wiederkehrende Rechnungen",
+      "kurz": "Vorlagen, aus denen zum richtigen Tag von selbst eine Rechnung entsteht, solange die App offen ist oder beim nächsten Start.",
+      "schritte": ["Lege fest, für wen, wie oft und ab wann.", "Ohne automatisches Stellen bekommst du einen Entwurf, den du noch prüfst.", "Mit {MONAT}, {QUARTAL} und {JAHR} im Text setze ich den passenden Zeitraum ein."],
+      "faq": ["wiederkehrend-verpasst", "rechnung-verschicken"]
+    },
+    "contacts": {
+      "titel": "Kontakte",
+      "kurz": "Kunden und Lieferanten. Neue Lieferanten lege ich beim Buchen eines Belegs von selbst an.",
+      "schritte": ["Für Rechnungen braucht ein Kunde Straße, PLZ und Ort.", "Für Überweisungen braucht ein Lieferant seine IBAN.", "Eine ganze Kontaktliste übernimmst du unter „Einstellungen“, „Sicherung und Daten“, „Umstieg“."],
+      "faq": ["umstieg", "iban-geaendert"]
+    },
+    "journal": {
+      "titel": "Buchungen",
+      "kurz": "Das Journal: jede Buchung mit Soll und Haben in der Reihenfolge ihres Datums.",
+      "schritte": ["Ein Klick zeigt den ganzen Buchungssatz und führt zum Beleg.", "Mit „Buchen“ erfasst du etwas von Hand, zum Beispiel eine Privatentnahme.", "Mit dem Festschreiben machst du einen Zeitraum endgültig. Das lässt sich nicht aufheben."],
+      "faq": ["festschreiben", "buchung-zuruecknehmen", "privat", "konto-finden"]
+    },
+    "reports": {
+      "titel": "Auswertungen",
+      "kurz": "EÜR, BWA, Umsatzsteuer, offene Posten und mehr, immer aus deinen aktuellen Buchungen.",
+      "schritte": ["Wähle oben den Zeitraum und die Auswertung.", "Ein Klick auf eine Zeile führt zum Kontenblatt oder zum Beleg dahinter.", "Die Werte für die Voranmeldung überträgst du selbst in ELSTER."],
+      "faq": ["elster", "euer-bwa", "einnahmen-ueberschuss", "ist-soll", "nicht-geprueft"]
+    },
+    "cash": {
+      "titel": "Kasse",
+      "kurz": "Das Kassenbuch für dein Bargeld, Tag für Tag mit Bestand.",
+      "schritte": ["Trage Einnahmen, Ausgaben und Einlagen am selben Tag ein.", "Mit „Zählen“ vergleichst du Scheine und Münzen mit dem Buch.", "Im Minus kann eine Kasse nicht sein, deshalb lehne ich solche Buchungen ab."],
+      "faq": ["kasse-registrierkasse", "privat"]
+    },
+    "plan": {
+      "titel": "Planung",
+      "kurz": "So viel Geld hast du voraussichtlich in den nächsten Monaten, gerechnet aus offenen Rechnungen und deinen Planposten.",
+      "schritte": ["Trage regelmäßige Kosten wie Miete und größere Anschaffungen als Planposten ein.", "Planposten sind nur eine Vorschau. Sie werden nie gebucht."],
+      "faq": ["planung-genau"]
+    },
+    "closing": {
+      "titel": "Monatsabschluss",
+      "kurz": "Eine Liste führt dich durch alles, was am Monatsende fertig sein sollte.",
+      "schritte": ["Erledige die offenen Punkte der Reihe nach. Jeder Knopf führt an die richtige Stelle.", "Schreibe den Monat fest, wenn nichts mehr fehlt.", "Danach sicherst du die Daten für deine Steuerberatung unter „Export“."],
+      "faq": ["festschreiben", "elster", "steuerberatung"]
+    },
+    "export": {
+      "titel": "Export",
+      "kurz": "Hier sicherst du die Buchungen für deine Steuerberatung und Auswertungen als PDF.",
+      "schritte": ["Wähle den Zeitraum. Für die Kanzlei nimmst du am besten nur festgeschriebene Buchungen.", "Vor dem Sichern rechne ich die Datei Konto für Konto gegen das Journal.", "Schicke die erste Datei als Test und warte auf die Antwort deiner Kanzlei."],
+      "faq": ["steuerberatung", "nicht-geprueft", "festschreiben"]
+    },
+    "assets": {
+      "titel": "Anlagen",
+      "kurz": "Anschaffungen, deren Kosten sich über mehrere Jahre verteilen, zum Beispiel ein Notebook oder ein Auto.",
+      "schritte": ["Trage die Nutzungsdauer in Monaten ein. Richtwerte stehen in den amtlichen AfA-Tabellen.", "Am Jahresende buchst du die Abschreibung mit einem Klick."],
+      "faq": ["anlage-oder-aufwand"]
+    },
+    "audit": {
+      "titel": "Protokoll",
+      "kurz": "Hier steht, was wann geändert wurde. Das Protokoll schreibt sich von selbst und lässt sich nicht bearbeiten.",
+      "schritte": ["Suche nach einem Beleg oder einer Aktion, wenn du etwas nachvollziehen willst."],
+      "faq": ["gobd", "festschreiben"]
+    },
+    "settings": {
+      "titel": "Einstellungen",
+      "kurz": "Angaben zur Firma, Kontenrahmen, gelernte Regeln, Darstellung, Sicherung und deine Daten.",
+      "schritte": ["Anschrift und Steuernummer unter „Firma“ stehen auf jeder Rechnung.", "Unter „Gelernte Regeln“ schaltest du aus, was ich mir falsch gemerkt habe.", "Unter „Sicherung und Daten“ richtest du die Sicherung ein und übernimmst Daten aus anderen Programmen."],
+      "faq": ["sicherung", "neuer-rechner", "umstieg", "datenschutz", "neue-version"]
+    },
+    "umstieg": {
+      "titel": "Umstieg",
+      "kurz": "Du übernimmst Kontakte, Anfangsbestände, offene Posten und Buchungen aus deinem bisherigen Programm.",
+      "schritte": ["Exportiere die Daten dort als CSV, Excel oder im DATEV-Format, auch als ZIP. Zieh alle Dateien zusammen ins Fenster, ich erkenne, was darin steckt.", "Prüfe die Zuordnung der Spalten und die Liste mit Auffälligkeiten. Bis dahin ändert sich nichts.", "Vor der Übernahme lege ich eine Sicherung an. Unter „Bisherige Importe“ nimmst du alles zurück, solange nichts davon festgeschrieben ist."],
+      "faq": ["umstieg", "umstieg-lexware-sevdesk", "umstieg-reihenfolge", "umstieg-soll-haben", "umstieg-zurueck", "offene-posten-zaehlen", "nicht-geprueft"]
+    }
+  },
+  "faq": [
+    { "id": "belege-hochladen", "thema": "Belege", "frage": "Wie kommen meine Belege in die App?", "antwort": ["Zieh PDF-Dateien oder Fotos irgendwo ins Fenster. Mehrere auf einmal gehen auch.", "Alternativ legst du unter „Einstellungen“, „Verbindungen“ einen Belegordner fest. Was dort landet, erscheint von selbst im Eingang. Liegt der Ordner in deinem Cloud-Dienst, fotografierst du Belege mit dem Telefon hinein."], "suche": "upload scannen foto pdf heic telefon handy ordner hochladen" },
+    { "id": "beleg-falsch-gelesen", "thema": "Belege", "frage": "Was mache ich, wenn ein Beleg falsch gelesen wurde?", "antwort": ["Ändere das Feld einfach. Der Betrag und die Aufteilung ziehen mit.", "Bei unscharfen Fotos hilft ein neues Bild bei gutem Licht, auf dem der ganze Beleg zu sehen ist."], "suche": "ocr texterkennung fehler betrag datum unscharf korrigieren" },
+    { "id": "beleg-nicht-gelesen", "thema": "Belege", "frage": "Was heißt „nicht gelesen“ im Belegeingang?", "antwort": ["Die Texterkennung deines Computers ist ausgefallen, auch nach mehreren Versuchen. Das Original ist gespeichert, nur die Felder sind leer oder unvollständig.", "Öffne den Beleg und klicke auf „Noch einmal lesen“. Was du schon selbst eingetragen hast, bleibt stehen. Klappt es wieder nicht, versuche es etwas später oder nach einem Neustart noch einmal.", "Du kannst die Felder auch selbst ausfüllen und den Beleg ganz normal buchen."], "suche": "ocr texterkennung ausgefallen leer felder noch einmal lesen foto scan" },
+    { "id": "doppelte-belege", "thema": "Belege", "frage": "Was passiert, wenn ich einen Beleg zweimal hochlade?", "antwort": ["Dieselbe Datei erkenne ich und lege sie nicht noch einmal an.", "Bei einem neuen Foto derselben Rechnung warne ich, wenn Lieferant und Rechnungsnummer schon da sind."], "suche": "dublette doppelt zweimal duplikat" },
+    { "id": "aufbewahren", "thema": "Belege", "frage": "Darf ich das Papier wegwerfen?", "antwort": ["Buchungsbelege bewahrst du acht Jahre auf, Bücher und Abschlüsse zehn. Ob ein Scan das Papier ersetzen darf, hängt von deinem Ablauf ab. Dafür brauchst du eine kurze Beschreibung, wie du scannst und ablegst.", "Sprich das mit deiner Steuerberatung ab, bevor du Originale vernichtest."], "suche": "aufbewahrung frist scan original papier vernichten verfahrensdokumentation" },
+    { "id": "konto-finden", "thema": "Buchen", "frage": "Woher weiß ich, welches Konto das richtige ist?", "antwort": ["Bei bekannten Lieferanten schlage ich dein letztes Konto vor, sonst suche ich nach Stichwörtern auf dem Beleg. Der Grund steht immer dabei.", "Im Kontofeld kannst du auch Wörter eintippen, zum Beispiel „Porto“ oder „Telefon“. Bleibt es unklar, notiere die Frage am Beleg und kläre sie mit deiner Steuerberatung."], "suche": "kontierung sachkonto vorschlag buchungskonto" },
+    { "id": "buchung-zuruecknehmen", "thema": "Buchen", "frage": "Wie nehme ich eine Buchung zurück?", "antwort": ["Öffne den Beleg und klicke auf „Buchung zurücknehmen“. Er liegt danach wieder im Eingang.", "Ist der Zeitraum festgeschrieben, steht dort „Stornieren“. Dann entsteht eine Gegenbuchung, und das Original bleibt sichtbar."], "suche": "rückgängig löschen storno stornieren fehler korrigieren" },
+    { "id": "festschreiben", "thema": "Buchen", "frage": "Was bedeutet Festschreiben?", "antwort": ["Festgeschriebene Buchungen lassen sich nicht mehr ändern oder löschen, nur noch stornieren. So bleibt nachvollziehbar, was du gebucht hast.", "Schreibe einen Monat fest, sobald alle Belege und Zahlungen drin sind, spätestens vor der Voranmeldung oder der Übergabe an die Kanzlei. Aufheben lässt es sich nicht."], "suche": "sperren abschließen gobd unveränderbar monat" },
+    { "id": "privat", "thema": "Buchen", "frage": "Wie buche ich private Ausgaben und Entnahmen?", "antwort": ["Hast du eine Firmenrechnung privat bezahlt, wähle am Beleg als Zahlungsweg „privat ausgelegt“.", "Überweist du dir Geld auf dein Privatkonto, buche die Zahlung unter „Aufgaben“ ohne Beleg auf das Konto für Privatentnahmen. Das gilt für Einzelunternehmen und Freiberufler, bei einer GmbH frag deine Steuerberatung."], "suche": "privatentnahme privateinlage gehalt unternehmerlohn auslage" },
+    { "id": "anlage-oder-aufwand", "thema": "Buchen", "frage": "Wann ist ein Kauf eine Anlage?", "antwort": ["Kostet ein Gegenstand mehr als 800 Euro netto und nutzt du ihn länger als ein Jahr, verteilst du die Kosten in der Regel über seine Nutzungsdauer.", "Buche den Beleg dann auf ein Anlagekonto und ergänze unter „Anlagen“ die Nutzungsdauer. Für Computer und Software gelten eigene Regeln, frag im Zweifel deine Steuerberatung."], "suche": "abschreibung afa gwg geringwertig notebook computer auto 800" },
+    { "id": "kontoauszug", "thema": "Bank", "frage": "Welche Datei brauche ich von meiner Bank?", "antwort": ["Am besten CAMT.053, manchmal heißt sie auch „XML-Kontoauszug“. Sonst nimm CSV.", "Bei CSV zeige ich dir vor dem Einlesen, welche Spalte ich wie verstanden habe. Mehrere Exporte dürfen sich überschneiden, doppelte Umsätze überspringe ich."], "suche": "camt csv xml mt940 umsätze export online-banking" },
+    { "id": "bank-verbinden", "thema": "Bank", "frage": "Kann sich die App direkt mit meiner Bank verbinden?", "antwort": ["Nein. Du lädst den Auszug selbst herunter und ziehst ihn ins Fenster. Zugangsdaten zu deiner Bank braucht die App nie."], "suche": "hbci fints psd2 online banking verbindung automatisch paypal" },
+    { "id": "banksaldo", "thema": "Bank", "frage": "Warum stimmt der Kontostand nicht?", "antwort": ["Meist fehlt ein Auszug oder der Anfangsbestand passt nicht. Der Anfangsbestand ist der Kontostand am Ende des Tages vor dem ersten Umsatz.", "Du änderst ihn unter „Bank“ mit dem Stift am Konto."], "suche": "saldo differenz anfangsbestand falsch abweichung" },
+    { "id": "zahlung-ohne-beleg", "thema": "Bank", "frage": "Was mache ich mit einer Zahlung ohne Beleg?", "antwort": ["Bei Bankgebühren, Steuern oder Entnahmen buchst du unter „Aufgaben“ mit „Ohne Beleg buchen“ direkt auf ein Konto.", "Bei Einkäufen besorge dir die Rechnung. Ohne sie bekommst du die Vorsteuer nicht zurück, und das Finanzamt kann die Ausgabe streichen."], "suche": "fehlt rechnung verloren gebühr eigenbeleg vorsteuer" },
+    { "id": "teilzahlung", "thema": "Bank", "frage": "Ein Kunde hat nur einen Teil bezahlt oder Skonto abgezogen. Was nun?", "antwort": ["Ich schlage eine Teilzahlung oder Skonto vor, wenn der Betrag dazu passt. Der Rest bleibt bei einer Teilzahlung offen.", "Passt kein Vorschlag, wähle die Rechnung unter „Aufgaben“ selbst aus und trage ein, wie viel davon bezahlt ist."], "suche": "skonto abschlag rate restbetrag offen" },
+    { "id": "sepa", "thema": "Bank", "frage": "Wie bezahle ich mehrere Rechnungen auf einmal?", "antwort": ["Wähle unter „Bank“, „Rechnungen bezahlen“ die Rechnungen aus und sichere die Zahlungsdatei. Du lädst sie im Online-Banking als Sammelüberweisung hoch und gibst sie dort frei.", "Die Datei ist nicht amtlich geprüft. Stand: Beispieldateien gegen das Schema der Deutschen Kreditwirtschaft für die Fassungen 3.7 und 3.8 geprüft, mit der Spezifikation 3.9 verglichen, noch nicht bei einer Bank getestet. Probiere es beim ersten Mal mit einer einzelnen kleinen Rechnung."], "suche": "überweisung sammelüberweisung pain.001 zahlungsdatei überweisen" },
+    { "id": "lateinische-schreibweise", "thema": "Bank", "frage": "Warum fehlt eine lateinische Schreibweise?", "antwort": ["Banken nehmen bei Überweisungen nur lateinische Buchstaben an. Akzente wandle ich selbst um, aus „Łódź“ wird „Lodz“. Bei anderen Schriften wie Kyrillisch oder Japanisch müsste ich raten, deshalb erstelle ich dann weder Zahlungsdatei noch GiroCode.", "Öffne den Kontakt unter „Kontakte“ und schreibe den Namen mit lateinischen Buchstaben, so wie er beim Konto des Empfängers steht. Der gebuchte Beleg behält seinen Namen.", "Geht es um deine eigene Firma, änderst du den Namen in den Einstellungen unter „Firma“. Bis dahin fehlt auf deinen Rechnungen der GiroCode."], "suche": "sepa girocode name empfänger sonderzeichen akzente umlaute kyrillisch japanisch griechisch schrift buchstaben" },
+    { "id": "iban-geaendert", "thema": "Bank", "frage": "Warum warnt die App vor einer geänderten IBAN?", "antwort": ["Auf der neuen Rechnung steht eine andere IBAN als bisher. Das kann stimmen, so arbeiten aber auch Betrüger mit gefälschten Rechnungen.", "Ruf den Lieferanten unter der Nummer an, die du schon kennst, nicht unter der auf der Rechnung."], "suche": "betrug fälschung phishing konto geändert warnung" },
+    { "id": "rechnung-aendern", "thema": "Rechnungen", "frage": "Kann ich eine gestellte Rechnung noch ändern?", "antwort": ["Nein. Sie hat eine Nummer und ist gebucht. Storniere sie, dann entsteht eine Stornorechnung.", "Mit „Als neuen Entwurf kopieren“ machst du daraus in einem Schritt die berichtigte Rechnung."], "suche": "korrigieren storno stornorechnung gutschrift löschen fehler" },
+    { "id": "rechnung-verschicken", "thema": "Rechnungen", "frage": "Wie verschicke ich eine Rechnung?", "antwort": ["Sichere sie als PDF oder als XRechnung und hänge die Datei in deinem Mailprogramm an. Aus der App heraus versendest du noch nichts."], "suche": "email versand mail senden pdf" },
+    { "id": "e-rechnung", "thema": "Rechnungen", "frage": "Was hat es mit der E-Rechnung auf sich?", "antwort": ["Eine E-Rechnung ist eine Datei, die ein Programm direkt lesen kann. Firmen in Deutschland müssen sie empfangen können, beim Ausstellen gelten Übergangsfristen.", "Du sicherst jede passende Rechnung als XRechnung. Bekommst du eine XRechnung oder ein ZUGFeRD-PDF, zieh sie wie jeden Beleg ins Fenster.", "Die XRechnung aus dieser App ist nicht amtlich geprüft. Stand: Beispielrechnungen mit dem Prüfprogramm der KoSIT (1.6.3, XRechnung 3.0.2) geprüft. Teste die erste mit deinem Empfänger."], "suche": "xrechnung zugferd elektronische rechnung xml pflicht 2027 2028 b2b" },
+    { "id": "mahnen", "thema": "Rechnungen", "frage": "Wie mahne ich einen Kunden?", "antwort": ["Öffne die überfällige Rechnung. Dort sicherst du nacheinander Zahlungserinnerung und Mahnungen als PDF und verschickst sie selbst.", "Prüfe vorher, ob dein letzter Kontoauszug eingelesen ist. Vielleicht ist das Geld schon da."], "suche": "mahnung zahlungserinnerung überfällig verzug" },
+    { "id": "steuersatz-ausland", "thema": "Rechnungen", "frage": "Was gilt bei Kunden im Ausland?", "antwort": ["Im Feld „Umsatzsteuer“ der Rechnung wählst du den passenden Fall. Für Firmen in der EU brauchst du deren USt-IdNr., dann steht der richtige Hinweis auf der Rechnung.", "Solche Umsätze meldest du zusätzlich in der Zusammenfassenden Meldung. Die Werte findest du unter „Auswertungen“, „EU-Meldung“."], "suche": "reverse charge eu ausland österreich schweiz innergemeinschaftlich 13b zusammenfassende meldung" },
+    { "id": "wiederkehrend-verpasst", "thema": "Rechnungen", "frage": "Was passiert, wenn die App am Rechnungstag geschlossen ist?", "antwort": ["Beim nächsten Start hole ich alle fälligen Rechnungen nach. Es entsteht keine doppelt."], "suche": "abo wiederkehrend automatisch vorlage nachholen" },
+    { "id": "elster", "thema": "Steuern", "frage": "Wie gebe ich die Umsatzsteuer-Voranmeldung ab?", "antwort": ["Unter „Auswertungen“, „Umsatzsteuer“ stehen die Beträge mit ihrer Kennzahl. Du trägst sie in „Mein ELSTER“ in die Felder mit denselben Nummern ein.", "Eine direkte Übertragung gibt es nicht. Vergleiche die Kennzahlen mit dem Formular, vor allem zu Beginn eines neuen Jahres."], "suche": "voranmeldung ustva finanzamt kennzahl umsatzsteuer abgeben" },
+    { "id": "ist-soll", "thema": "Steuern", "frage": "Was ist der Unterschied zwischen Soll- und Ist-Versteuerung?", "antwort": ["Bei der Soll-Versteuerung schuldest du die Umsatzsteuer, sobald die Leistung erbracht ist. Die App rechnet dabei mit dem Rechnungsdatum. Bei der Ist-Versteuerung schuldest du sie erst, wenn der Kunde bezahlt hat.", "Die Ist-Versteuerung musst du beim Finanzamt beantragen. Du stellst sie unter „Einstellungen“, „Firma“ um."], "suche": "vereinbarte vereinnahmte entgelte istversteuerung sollversteuerung" },
+    { "id": "kleinunternehmer", "thema": "Steuern", "frage": "Ich bin Kleinunternehmer. Was ändert sich?", "antwort": ["Auf deinen Rechnungen steht keine Umsatzsteuer, dafür der Hinweis auf § 19 UStG. Vorsteuer ziehst du nicht ab, deshalb buche ich Ausgaben mit dem vollen Betrag.", "Du stellst das unter „Einstellungen“, „Firma“ ein."], "suche": "§ 19 ustg kleinunternehmerregelung ohne umsatzsteuer" },
+    { "id": "euer-bwa", "thema": "Steuern", "frage": "Warum zeigen EÜR und BWA verschiedene Ergebnisse?", "antwort": ["Die EÜR zählt Geld, das geflossen ist. Die BWA zählt Rechnungen nach ihrem Datum, auch wenn sie noch offen sind.", "Offene Rechnungen am Monatsende erklären deshalb fast immer den Unterschied."], "suche": "gewinn einnahmenüberschussrechnung betriebswirtschaftliche auswertung differenz" },
+    { "id": "einnahmen-ueberschuss", "thema": "Steuern", "frage": "Wo sehe ich meinen Gewinn?", "antwort": ["In der Übersicht steht das Ergebnis je Monat. Für die Steuer zählt bei den meisten Selbstständigen die EÜR unter „Auswertungen“.", "Es ist eine Vorschau aus deinen Buchungen. Was noch im Eingang liegt, fehlt darin."], "suche": "gewinn verlust ergebnis euer eür überschuss" },
+    { "id": "kontenrahmen", "thema": "Steuern", "frage": "SKR03 oder SKR04?", "antwort": ["Beides sind Nummernsysteme für Konten. Mit Steuerberatung nimmst du den, den sie verwendet. Ohne ist SKR03 eine gute Wahl.", "Der Kontenrahmen lässt sich für eine Firma später nicht wechseln."], "suche": "skr03 skr04 kontenplan nummern" },
+    { "id": "steuerberatung", "thema": "Steuerberatung", "frage": "Wie bekommt meine Steuerberatung die Daten?", "antwort": ["Schreibe den Zeitraum fest und sichere unter „Export“ den DATEV-Buchungsstapel. Die CSV-Datei schickst du deiner Kanzlei, sie importiert sie. Belege gibst du ihr getrennt.", "Berater- und Mandantennummer trägst du unter „Einstellungen“, „Firma“ ein.", "Die Datei ist nicht amtlich geprüft. Ihr Aufbau ist mit Beschreibung und Musterdatei von DATEV verglichen, nicht mit dem DATEV-Prüfprogramm geprüft und nicht in einer Kanzlei importiert. Lass die erste von der Kanzlei testen."], "suche": "datev export kanzlei steuerberater buchungsstapel csv übergeben" },
+    { "id": "nicht-geprueft", "thema": "Steuerberatung", "frage": "Was heißt „nicht amtlich geprüft“?", "antwort": ["Für XRechnung, SEPA-Datei, DATEV-Datei sowie Konten und Kennzahlen für 2027 fehlt ein Nachweis von offizieller Stelle. Was es bisher gibt, sind eigene Prüfungen an Beispielen.", "XRechnung: Beispielrechnungen mit dem Prüfprogramm der KoSIT (1.6.3, XRechnung 3.0.2) geprüft.", "SEPA: Beispieldateien gegen das Schema der Deutschen Kreditwirtschaft für die Fassungen 3.7 und 3.8 geprüft, mit der Spezifikation 3.9 verglichen, noch nicht bei einer Bank getestet.", "DATEV: Aufbau mit Beschreibung und Musterdatei von DATEV verglichen, nicht mit dem DATEV-Prüfprogramm geprüft und nicht in einer Kanzlei importiert.", "Teste deshalb die erste Datei jeder Art mit deinem Empfänger, deiner Bank oder deiner Steuerberatung. Der Hinweis verschwindet erst, wenn ein Prüfbeleg vorliegt."], "suche": "zertifikat zertifiziert offiziell validator kosit sicher 2027 kennzahlen konten" },
+    { "id": "gobd", "thema": "Steuerberatung", "frage": "Ist Buchhaltungspro GoBD-zertifiziert?", "antwort": ["Nein. Die App hilft dir mit Festschreiben, Storno statt Löschen und einem Protokoll. Eine Zertifizierung hat sie nicht, und sie ersetzt keine Steuerberatung."], "suche": "zertifikat gobd testat finanzamt prüfung zulässig" },
+    { "id": "umstieg", "thema": "Umstieg", "frage": "Wie ziehe ich von einem anderen Programm um?", "antwort": ["Öffne „Einstellungen“, „Sicherung und Daten“, „Daten übernehmen“ und zieh die Exporte deines alten Programms ins Fenster. Ich erkenne Kontakte, Anfangsbestände, offene Posten und Buchungen aus CSV, Excel (XLSX) oder dem DATEV-Format und gehe sie nacheinander mit dir durch.", "Am einfachsten geht es zum Jahreswechsel oder zu Beginn eines Quartals. Behalte das alte Programm oder seine Exporte, denn die alten Jahre musst du weiter aufbewahren."], "suche": "wechsel importieren lexware lexoffice sevdesk datev excel csv migration altes programm übernehmen" },
+    { "id": "umstieg-lexware-sevdesk", "thema": "Umstieg", "frage": "Wie übernehme ich Daten aus Lexware Office oder sevDesk?", "antwort": ["Lexware Office: Zieh das ZIP aus dem DATEV-Export ungeöffnet ins Fenster. Ich lese daraus Kontakte und Buchungen, die Kontenbeschriftungen benennen neue Konten. Auch Listen im Aufbau der Kontaktvorlage gehen, Kunden und Lieferanten je als eigene Datei. Die Rechnungsadresse geht der Lieferadresse vor.", "sevDesk: Bei den Kontakten erkenne ich Kategorie, Organisation, Kundennummer und Land. Weitere Zeilen mit derselben Kundennummer behandle ich als Ansprechpartner. Alle anderen Spalten prüfst du bei der Zuordnung selbst.", "Beides ist nur mit nachgebauten Beispieldateien geprüft, nicht mit einem echten Export. Vergleiche deshalb nach der Übernahme Kontakte und Summen mit deinem alten Programm."], "suche": "lexoffice lexware office sevdesk zip extf stammdaten kontaktvorlage kundennummer lieferantennummer ansprechpartner export" },
+    { "id": "umstieg-reihenfolge", "thema": "Umstieg", "frage": "Welche Dateien brauche ich, und in welcher Reihenfolge?", "antwort": ["Zum Jahreswechsel reichen die Kontakte, die Summen- und Saldenliste als Anfangsbestände und die Liste der offenen Posten. Ziehst du alle zusammen ins Fenster, stelle ich die Reihenfolge selbst her.", "Mitten im Jahr kannst du stattdessen alle Buchungen des Jahres übernehmen, am besten als DATEV-Buchungsstapel. Die offenen Rechnungen stecken dann schon darin."], "suche": "reihenfolge jahreswechsel summen salden liste ablauf import" },
+    { "id": "umstieg-soll-haben", "thema": "Umstieg", "frage": "Die Prüfung meldet eine Differenz zwischen Soll und Haben. Was fehlt?", "antwort": ["In der Datei fehlt ein Konto, oder ein Saldo steht auf der falschen Seite. Die Differenz ist oft genau der fehlende Betrag.", "Exportiere die Liste noch einmal mit allen Konten, auch Kapital, Privat und Steuerkonten. Anfangsbestände übernehme ich nur, wenn beide Seiten gleich sind."], "suche": "summenprobe differenz soll haben ungleich fehler import" },
+    { "id": "umstieg-zurueck", "thema": "Umstieg", "frage": "Kann ich einen Import rückgängig machen?", "antwort": ["Ja, unter „Umstieg“ bei „Bisherige Importe“. Das geht, solange nichts davon festgeschrieben ist und kein Posten daraus in einer Zahlungsdatei steht.", "Zusätzlich liegt vor jedem Import eine Sicherung im Datenordner. Ihr Name beginnt mit „Stand-vor-Import“."], "suche": "zurücknehmen löschen import falsch stand vor import" },
+    { "id": "offene-posten-zaehlen", "thema": "Umstieg", "frage": "Sollen offene Posten mit der Zahlung zählen?", "antwort": ["Machst du eine EÜR oder versteuerst nach Zahlungseingang, wähle „Zählen mit der Zahlung“. Dann erscheinen Umsatz und Steuer hier, sobald das Geld kommt.", "Hast du Umsatz und Steuer im alten Programm schon gemeldet, wähle „Schon im alten Programm gezählt“. Dann verfolge ich nur noch, ob bezahlt wird."], "suche": "offene posten eür ist-versteuerung vortrag doppelt gezählt" },
+    { "id": "sicherung", "thema": "Daten", "frage": "Wie sichere ich meine Buchhaltung?", "antwort": ["Unter „Einstellungen“, „Sicherung und Daten“ richtest du eine verschlüsselte Sicherung ein, zum Beispiel in deinem Cloud-Ordner oder auf einem Laufwerk. Sie läuft danach von selbst.", "Bewahre Code und Notfallblatt getrennt vom Rechner auf. Ohne den Code öffnet niemand die Sicherung, auch wir nicht."], "suche": "backup kennwort passwort cloud icloud onedrive verschlüsselt notfallblatt code" },
+    { "id": "neuer-rechner", "thema": "Daten", "frage": "Wie ziehe ich auf einen neuen Rechner um?", "antwort": ["Installiere Buchhaltungspro dort und klicke beim ersten Start auf „Sicherung zurückspielen“. Wähle die neueste Datei und gib deinen Code ein.", "Das geht auch zwischen Mac und Windows. Arbeite danach nur noch auf einem der beiden Rechner, die Stände gleichen sich nicht ab."], "suche": "umzug mac windows computer wechseln wiederherstellen sicherung zurückspielen" },
+    { "id": "datenschutz", "thema": "Daten", "frage": "Wer sieht meine Daten?", "antwort": ["Nur du. Die Buchhaltung liegt in einer Datei auf deinem Rechner, Belege liest die App ohne Internet. Es gibt kein Konto und keine Nutzungsstatistik.", "Die verschlüsselte Sicherung und Rückmeldungen verlassen den Rechner nur, wenn du sie einschaltest oder abschickst. Nach neuen Versionen sucht die App nur von selbst, wenn du zugestimmt hast, und dann höchstens einmal am Tag. GitHub sieht dabei deine Internetadresse, aber nichts aus deiner Buchhaltung. Deine Antwort änderst du in den Einstellungen unter „Sicherung und Daten“."], "suche": "privatsphäre dsgvo cloud server internet offline tracking" },
+    { "id": "neue-version", "thema": "Daten", "frage": "Was passiert mit meinen Daten bei einer neuen Version?", "antwort": ["Sie bleiben, wo sie sind. Vor jedem Update prüft die App die Signatur und sichert deine Buchhaltung in den Datenordner, der Name beginnt mit „Stand-vor-Update“. Klappt etwas nicht, läuft deine bisherige Version unverändert weiter.", "Ändert die neue Version den Aufbau der Daten, legt sie vorher eine Kopie in den Datenordner. Ihr Name beginnt mit „Stand-vor-Aktualisierung“."], "suche": "update aktualisierung aktualisieren installieren version" },
+    { "id": "demo", "thema": "Daten", "frage": "Kann ich gefahrlos üben?", "antwort": ["Ja. Unter „Einstellungen“, „Sicherung und Daten“ legst du eine Demo-Firma mit erfundenen Daten an. Sie ist von deiner eigenen Firma getrennt."], "suche": "testen ausprobieren beispiel demo firma" },
+    { "id": "mehrere-firmen", "thema": "Daten", "frage": "Kann ich mehrere Firmen führen?", "antwort": ["Ja. Oben links wechselst du die Firma und legst neue an. Belege, Konten und Buchungen bleiben getrennt. Mehrere Personen können nicht gleichzeitig daran arbeiten."], "suche": "zweite firma mandant wechseln nutzer team" },
+    { "id": "kasse-registrierkasse", "thema": "Kasse und Planung", "frage": "Ersetzt die Kasse eine Registrierkasse?", "antwort": ["Nein. Sie ist ein Kassenbuch für eine offene Ladenkasse. Sie hat keine technische Sicherheitseinrichtung (TSE) und druckt keine Bons."], "suche": "tse bon kassensystem bargeld laden" },
+    { "id": "planung-genau", "thema": "Kasse und Planung", "frage": "Wie genau ist die Planung?", "antwort": ["So genau wie das, was drinsteht. Sie rechnet mit offenen Rechnungen, wiederkehrenden Rechnungen, deinen Planposten und einer geschätzten Steuer.", "Kommt eine Zahlung später, verschiebt sich die Linie. Nimm sie als Hinweis und nicht als Zusage."], "suche": "liquidität prognose vorschau geld steuerrücklage" }
+  ]
+}

@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'react'
 import { errText, useAction, useApp, useKeys, useLoad, vatStatus } from '../app'
 import { addDays, date, dateTime, eur, plural, today } from '../fmt'
 import { call, mod, type Json } from '../host'
-import { Amount, Button, DateInput, Empty, Field, IconButton, Loading, MoneyInput, Page, rowProps, SearchInput, Segmented, Select, Tag } from '../ui'
+import { Amount, Button, DateInput, Empty, Field, IconButton, Loading, MoneyInput, Page, rowProps, SearchInput, Segmented, Select, Tag, Unchecked } from '../ui'
 import { ContactDialog } from './Contacts'
 import { useExport } from './Reports'
 
@@ -183,6 +183,7 @@ export function InvoicePage() {
             {v.status === 'gestellt' && v.kind === 'rechnung' && <Button kind="ghost" icon={<Undo2 size={15} />} busy={busy} onClick={cancel}>Stornieren</Button>}
           </div>
           {!offer && <EInvoiceHint e={v.einvoice} />}
+          {v.einvoice?.possible && <Unchecked id="xrechnung" />}
           <p className="soft">{v.einvoice?.possible ? 'Firmen in Deutschland schickst du die XRechnung, das PDF gern dazu. ' : ''}Verschicken musst du beides selbst, ein E-Mail-Versand ist noch nicht verbunden.</p>
           {v.history?.length > 0 && <details className="history" open><summary>Verlauf</summary><ol>{v.history.map((h: Json, i: number) => <li key={i}><time>{dateTime(h.at)}</time>{h.summary}</li>)}</ol></details>}
         </div></div><PdfPages id={v.id} stamp={stamp} /></div>

@@ -1,17 +1,18 @@
 // Rückmeldungen: Der Mensch schreibt und sieht vorher jede Zeile, die den Rechner verlässt.
 // Technische Angaben sind eine feste Liste. Namen, Beträge, Kontonummern, Dateinamen und Meldungstexte gehören nie dazu.
-import { Bug, FileDown, GitPullRequest, Lightbulb, MessageCircle, Send } from 'lucide-react'
+import adressen from '../../adressen.json'
+import { Bug, CircleDot, FileDown, GitPullRequest, Lightbulb, MessageCircle, Send } from 'lucide-react'
 import { Component, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { call, diagnose, forgetCrash, isMac, openPage, saveFile, start, trail, type Json } from './host'
 import { Button, Field, Logo, Modal, Segmented, TextInput } from './ui'
 
-export const ENDPOINT = 'https://buchhaltungspro.pages.dev/api/rueckmeldung'
+export const ENDPOINT = `${adressen.webseite}/api/rueckmeldung`
 const VIEWS = ['home', 'inbox', 'tasks', 'bank', 'pay', 'docs', 'doc', 'invoices', 'invoice', 'recurring', 'contacts', 'journal', 'reports', 'cash', 'plan', 'closing', 'export', 'assets', 'audit', 'settings', 'start']
 type Kind = 'fehler' | 'idee' | 'frage' | 'absturz'
 interface Fault { name: string; place: string }
 
 let view = 'start'
-export const seenView = (v: string) => { view = VIEWS.includes(v) ? v : 'home' }
+export const seenView = (v: string) => { view = VIEWS.includes(v) ? v : v === 'umstieg' ? 'settings' : 'home' }
 
 /** Aus einem Fehler bleiben nur seine Art und die Stelle im Programm. Der Text könnte Eingaben enthalten. */
 export const faultOf = (e: unknown): Fault => {
@@ -105,7 +106,7 @@ export function ReportDialog({ kind: k0, fault, onClose }: { kind: Kind; fault: 
       {problem && <label className="check-line"><input type="checkbox" checked={tech} onChange={(e) => setTech(e.target.checked)} /><span>Anonyme technische Angaben mitschicken<small>Programmversion, System, Stelle des Fehlers und die letzten Schritte ohne Inhalte. Keine Firma, keine Namen, keine Belege.</small></span></label>}
       <details><summary>Genau das wird gesendet</summary><pre>{shown}</pre></details>
       {state === 'error' && <p className="notice" role="alert">{why || 'Der Empfang wurde nicht bestätigt. Prüfe deine Internetverbindung und versuche es noch einmal.'} Du kannst die Rückmeldung auch als Datei sichern.</p>}
-      <p className="soft">Du programmierst selbst? <button type="button" className="link" onClick={() => openPage('mitmachen')}><GitPullRequest size={13} /> So trägst du etwas bei</button><br />Rückmeldungen löschen wir nach 180 Tagen.</p>
+      <p className="soft">Du programmierst selbst? <button type="button" className="link" onClick={() => openPage('mitmachen')}><GitPullRequest size={13} /> So trägst du etwas bei</button>{start.github && <><br />Du hast ein Konto bei GitHub? <button type="button" className="link" onClick={() => openPage('issues')}><CircleDot size={13} /> Fehler und Ideen auf GitHub</button><br />Beiträge dort sind öffentlich. Schreib nichts aus deiner Buchhaltung hinein, auch nicht auf Bildschirmfotos.</>}<br />Rückmeldungen löschen wir nach 180 Tagen.</p>
     </div>
   </Modal>
 }

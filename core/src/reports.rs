@@ -151,6 +151,9 @@ pub fn euer(c: &Connection, co: &Company, from: &str, to: &str) -> Res<Report> {
     let acc = accounts(c, co)?;
     let mut groups: BTreeMap<&str, BTreeMap<String, Cents>> = BTreeMap::new();
     let mut owed = 0;
+    // Steuersalden aus einem Jahreswechsel sind Vorträge, kein Geld, das in diesem Zeitraum geflossen ist
+    let carried: std::collections::HashSet<i64> =
+        rows(c, "SELECT id FROM entries WHERE company_id=? AND kind='eroeffnung' AND (date LIKE '%-12-31' OR date LIKE '%-01-01')", params![co.id])?.iter().filter_map(|r| r["id"].as_i64()).collect();
     for f in cash_lines(c, co, from, to)? {
         // Geschuldete Steuer ohne Abzug fließt erst mit der Zahlung an das Finanzamt ab und zählt dort als Ausgabe
         if f.line.role == "tax_cost" {
@@ -158,7 +161,7 @@ pub fn euer(c: &Connection, co: &Company, from: &str, to: &str) -> Res<Report> {
             continue;
         }
         let Some(a) = acc.get(&f.line.account) else { continue };
-        if a.euer.is_empty() {
+        if a.euer.is_empty() || a.kind == "steuer" && carried.contains(&f.entry_id) {
             continue;
         }
         let v = f.line.credit - f.line.debit;
@@ -290,9 +293,9 @@ pub fn susa(c: &Connection, co: &Company, from: &str, to: &str) -> Res<Report> {
     let personal = |no: &String| no.len() == 5;
     let mut out = vec![row("head", vec![t("Sachkonten"), t(""), t(""), t(""), t(""), t("")])];
     // Personenkonten laufen verdichtet auf den Sammelkonten mit
-    for (key, first) in [("forderungen", '1'), ("verbindlichkeiten", '7')] {
+    for (key, debtor) in [("forderungen", true), ("verbindlichkeiten", false)] {
         let mut s = [0; 3];
-        for (_, x) in m.iter().filter(|(no, _)| personal(no) && no.starts_with(first)) {
+        for (_, x) in m.iter().filter(|(no, _)| personal(no) && (no.as_str() < "7") == debtor) {
             (0..3).for_each(|i| s[i] += x[i]);
         }
         if s != [0; 3] {
@@ -310,8 +313,8 @@ pub fn susa(c: &Connection, co: &Company, from: &str, to: &str) -> Res<Report> {
         out.push(Row { account: no.clone(), ..row("row", cells(no.clone(), name, *x)) });
     }
     out.push(row("sum", cells("".into(), "Summe Sachkonten".into(), tot)));
-    for (title, first) in [("Debitoren", '1'), ("Kreditoren", '7')] {
-        let list: Vec<_> = m.iter().filter(|(no, _)| personal(no) && no.starts_with(first)).collect();
+    for (title, debtor) in [("Debitoren", true), ("Kreditoren", false)] {
+        let list: Vec<_> = m.iter().filter(|(no, _)| personal(no) && (no.as_str() < "7") == debtor).collect();
         if list.is_empty() {
             continue;
         }
@@ -540,7 +543,7 @@ pub fn ledger(c: &Connection, co: &Company, account: &str, from: &str, to: &str)
     let name = db::account_name(c, co.id, account)?;
     let kind = db::text(c, "SELECT kind FROM accounts WHERE company_id=? AND no=?", params![co.id, account])?;
     // Sammelkonten füllen sich nur über die Personenkonten
-    let of = if account == co.acc("forderungen") { "LENGTH(l.account)=5 AND l.account LIKE '1%' AND ?2<>''" } else if account == co.acc("verbindlichkeiten") { "LENGTH(l.account)=5 AND l.account LIKE '7%' AND ?2<>''" } else { "l.account=?2" };
+    let of = if account == co.acc("forderungen") { "LENGTH(l.account)=5 AND l.account<'7' AND ?2<>''" } else if account == co.acc("verbindlichkeiten") { "LENGTH(l.account)=5 AND l.account>='7' AND ?2<>''" } else { "l.account=?2" };
     let start = if kind == "ertrag" || kind == "aufwand" { format!("{}-01-01", &from[..4]) } else { "0000-01-01".into() };
     let opening = int(c, &format!("SELECT SUM(l.debit-l.credit) FROM lines l JOIN entries e ON e.id=l.entry_id WHERE e.company_id=?1 AND {of} AND e.date>=?3 AND e.date<?4"), params![co.id, account, start, from])?;
     let mut bal = opening;
@@ -665,7 +668,8 @@ pub fn build(c: &Connection, co: &Company, p: &Value) -> Res<Report> {
     if !db::valid_date(from) || !db::valid_date(to) || from > to {
         return Err("Bitte einen gültigen Zeitraum wählen.".into());
     }
-    match p["id"].as_str().unwrap_or("") {
+    let id = p["id"].as_str().unwrap_or("");
+    let mut r = match id {
         "euer" => euer(c, co, from, to),
         "bwa" => bwa(c, co, from, to),
         "susa" => susa(c, co, from, to),
@@ -676,5 +680,9 @@ pub fn build(c: &Connection, co: &Company, p: &Value) -> Res<Report> {
         "kasse" => cash_book(c, co, from, to),
         "konto" => ledger(c, co, p["account"].as_str().unwrap_or(""), from, to),
         _ => Err("Diese Auswertung gibt es nicht.".into()),
+    }?;
+    if let Some(n) = crate::pruefstand::tax_note(to).filter(|_| ["euer", "bwa", "susa", "ustva"].contains(&id)) {
+        r.notes.insert(0, n.into());
     }
+    Ok(r)
 }

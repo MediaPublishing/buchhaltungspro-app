@@ -11,6 +11,8 @@ use std::{
 use tauri::{Manager, State, WebviewUrl, WebviewWindowBuilder};
 use tauri_plugin_dialog::DialogExt;
 
+mod links;
+mod update;
 #[cfg(target_os = "macos")]
 mod snapshot;
 #[cfg(target_os = "windows")]
@@ -299,16 +301,13 @@ fn forget_crash(h: tauri::AppHandle, sh: State<'_, Shell>) {
     }
 }
 
-/// Öffnet eine feste Seite von Buchhaltungspro im Browser, nie eine beliebige Adresse.
+/// Öffnet eine feste Seite von Buchhaltungspro oder des Projekts bei GitHub im Browser, nie eine beliebige Adresse.
 #[tauri::command]
 fn open_page(sh: State<'_, Shell>, page: String) -> Result<(), String> {
-    if !["", "mitmachen"].contains(&page.as_str()) {
-        return Err("Diese Seite gibt es nicht.".into());
-    }
+    let url = links::seite(&page)?;
     if sh.args.screenshot.is_some() {
         return Ok(());
     }
-    let url = format!("https://buchhaltungspro.pages.dev/{page}");
     #[cfg(target_os = "macos")]
     let r = std::process::Command::new("/usr/bin/open").arg(url).spawn();
     #[cfg(target_os = "windows")]
@@ -349,15 +348,17 @@ fn main() {
     let front = if quiet { snapshot::frontmost() } else { None };
     let run = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .manage(update::Gefunden::default())
         .manage(Shell { app: OnceLock::new(), args: args.clone(), picked: Mutex::new(None) })
-        .invoke_handler(tauri::generate_handler![init, api, save_file, save_folder, pick_folder, pick_backup, backup, restore, reveal, view_ready, script_log, diagnose, forget_crash, open_page])
+        .invoke_handler(tauri::generate_handler![init, api, save_file, save_folder, pick_folder, pick_backup, backup, restore, reveal, view_ready, script_log, diagnose, forget_crash, open_page, update::update_status, update::update_check, update::update_install, update::update_restart])
         .setup(move |app| {
             #[cfg(target_os = "macos")]
             if quiet {
                 app.set_activation_policy(tauri::ActivationPolicy::Accessory);
             }
             let script = args.script.as_ref().and_then(|p| std::fs::read_to_string(p).ok());
-            let start = json!({ "view": args.view, "theme": args.theme, "check": quiet, "script": script.is_some(), "os": std::env::consts::OS });
+            let start = json!({ "view": args.view, "theme": args.theme, "check": quiet, "script": script.is_some(), "os": std::env::consts::OS, "github": links::github().is_some() });
             let test = script.map(|s| format!("window.__TEST__ = async () => {{ {s}\n}};")).unwrap_or_default();
             let (w, h) = args.size.unwrap_or((1360.0, 860.0));
             let b = WebviewWindowBuilder::new(app, "main", WebviewUrl::default())

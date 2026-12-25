@@ -3,7 +3,7 @@
 use crate::{
     bank_import, cash, closing, datev, db::{self, params_of, Company, Res}, demo, documents, einvoice,
     extract::Recognizer,
-    girocode, inbox, invoices, matching, pdf, planning, posting::Split, recurring, reports, sepa, vault, workspace as ws,
+    girocode, inbox, invoices, matching, pdf, planning, posting::Split, recurring, reports, sepa, umstieg, vault, workspace as ws,
 };
 use base64::{engine::general_purpose::STANDARD as B64, Engine};
 use rusqlite::Connection;
@@ -92,6 +92,24 @@ impl App {
         std::fs::rename(&tmp, path).map_err(|e| format!("Die Sicherung ließ sich nicht ablegen: {e}"))
     }
 
+    /// Legt neben der Datenbank eine Kopie des heutigen Stands ab und prüft, ob sie sich zurückspielen ließe. Liefert ihren Pfad.
+    pub fn keep_state(&self, why: &str) -> Res<Option<PathBuf>> {
+        let Some(dir) = &self.dir else { return Ok(None) };
+        let to = dir.join(format!("Stand-vor-{why}-{}.sqlite", chrono::Local::now().format("%Y-%m-%d-%H%M%S-%3f")));
+        self.backup(&to)?;
+        db::open_backup(&to).map_err(|m| format!("Die Sicherung ließ sich nicht prüfen: {m}"))?;
+        Ok(Some(to))
+    }
+
+    /// Übernimmt Daten aus einem anderen Programm. Erst die Probe, dann die Sicherung, dann die Übernahme.
+    fn takeover(&self, p: &Value) -> Res<Value> {
+        let data = bytes(p)?;
+        let company = p["company"].as_i64().unwrap_or(0);
+        self.with(|c| umstieg::ready(&umstieg::preview(c, &db::company(c, company)?, &data, p)?, p))?;
+        let kept = self.keep_state("Import")?.map(|f| f.display().to_string()).unwrap_or_default();
+        self.with(|c| umstieg::import(c, &db::company(c, company)?, &data, p, &kept))
+    }
+
     fn home(&self) -> Res<&Path> {
         self.dir.as_deref().ok_or("Ohne Datenordner gibt es keine Sicherung.".into())
     }
@@ -135,9 +153,20 @@ impl App {
             return Err("Die Datei ist größer als 40 MB.".into());
         }
         let mime = mime_of(name, data)?;
+        // Eine Dublette braucht keine Texterkennung
+        if let Some(d) = self.with(|c| documents::known(c, &db::company(c, company)?, name, data))? {
+            return Ok(d);
+        }
         // Die Erkennung läuft vor der Transaktion, damit die Oberfläche weiterarbeiten kann.
         let (an, e) = einvoice::analyze(self.rec.as_ref(), data, mime)?;
         self.with(|c| documents::import_with(c, &db::company(c, company)?, name, mime, data, &an, e.as_ref(), direction))
+    }
+
+    /// Liest einen Beleg noch einmal, bei dem die Texterkennung ausgefallen war.
+    fn reread(&self, company: i64, id: i64) -> Res<Value> {
+        let (mime, data) = self.with(|c| documents::unread_file(c, &db::company(c, company)?, id))?;
+        let (an, e) = einvoice::analyze(self.rec.as_ref(), &data, &mime)?;
+        self.with(|c| documents::reread(c, &db::company(c, company)?, id, &mime, &an, e.as_ref()))
     }
 
     /// Liest den Belegordner einer Firma ein.
@@ -146,17 +175,20 @@ impl App {
         if dir.is_empty() {
             return Ok(json!({ "active": false, "added": 0 }));
         }
-        let (mut added, mut double, mut failed) = (0, 0, vec![]);
+        let (mut added, mut double, mut unread, mut failed) = (0, 0, 0, vec![]);
         for f in inbox::waiting(Path::new(&dir))? {
             let name = f.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
             let r = std::fs::read(&f).map_err(|e| format!("Nicht lesbar: {e}")).and_then(|d| self.import(company, &name, &d, None)).and_then(|v| inbox::done(&f).map(|_| v));
             match r {
                 Ok(v) if v["duplicate"] == true => double += 1,
-                Ok(_) => added += 1,
+                Ok(v) => {
+                    added += 1;
+                    unread += i64::from(v["unread"] == true);
+                }
                 Err(m) => failed.push(json!({ "name": name, "reason": m })),
             }
         }
-        Ok(json!({ "active": true, "path": dir, "added": added, "duplicates": double, "failed": failed }))
+        Ok(json!({ "active": true, "path": dir, "added": added, "duplicates": double, "unread": unread, "failed": failed }))
     }
 
     /// Spielt eine Sicherung zurück. Der bisherige Stand bleibt als eigene Datei neben der Datenbank liegen, ihr Pfad kommt zurück.
@@ -167,7 +199,15 @@ impl App {
         if let Some(old) = &old {
             c.execute("VACUUM INTO ?", [old.display().to_string()]).map_err(db::e)?;
         }
+        // Ob die App von selbst nach Updates sucht, gilt für dieses Gerät. Eine Sicherung ändert die Antwort nicht und bringt keine mit.
+        let kept = db::rows(&c, "SELECT key, value FROM settings WHERE key GLOB 'updates_*'", &[])?;
         db::restore(&mut c, &src)?;
+        let t = c.transaction().map_err(db::e)?;
+        db::exec(&t, "DELETE FROM settings WHERE key GLOB 'updates_*'", &[])?;
+        for r in &kept {
+            db::exec(&t, "INSERT INTO settings(key, value) VALUES(?,?)", params_of(&[&st(r, "key"), &st(r, "value")]))?;
+        }
+        t.commit().map_err(db::e)?;
         Ok(old)
     }
 
@@ -196,7 +236,9 @@ impl App {
         // Diese Aufrufe arbeiten mit Dateien und öffnen ihre Transaktionen selbst
         match method {
             "doc.import" => return self.import(p["company"].as_i64().unwrap_or(0), st(p, "name"), &bytes(p)?, p["direction"].as_str()),
+            "doc.reread" => return self.reread(p["company"].as_i64().unwrap_or(0), id(p)),
             "inbox.scan" => return self.scan_inbox(p["company"].as_i64().unwrap_or(0)),
+            "umstieg.import" => return self.takeover(p),
             "vault.status" => return Ok(self.dir.as_deref().map(vault::status).unwrap_or(json!({ "active": false }))),
             // Prüfungen setzen BP_HOME, damit sie nie die echten Cloud-Ordner berühren
             "vault.detect" => return Ok(json!(std::env::var_os("BP_HOME").map(PathBuf::from).or_else(std::env::home_dir).map(|h| vault::detect(&h)).unwrap_or_default())),
@@ -300,6 +342,11 @@ impl App {
                 let (name, data): (String, Vec<u8>) = c.query_row("SELECT name, bytes FROM files WHERE id=? AND company_id=?", [p["file_id"].as_i64().unwrap_or(0), co.id], |r| Ok((r.get(0)?, r.get(1)?))).map_err(|_| "Datei nicht gefunden.".to_string())?;
                 file(&name, &data)
             }
+
+            "umstieg.recognize" => umstieg::recognize(&bytes(p)?, p)?,
+            "umstieg.preview" => umstieg::preview(c, co, &bytes(p)?, p)?,
+            "umstieg.list" => umstieg::list(c, co)?,
+            "umstieg.undo" => umstieg::undo(c, co, id(p))?,
 
             "bank.list" => json!(matching::bank_accounts(c, co)?),
             "bank.save" => json!({ "id": matching::save_bank(c, co, p)? }),

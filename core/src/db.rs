@@ -123,8 +123,23 @@ pub fn open(path: Option<&Path>) -> Res<Connection> {
     .map_err(e)?;
     conn.busy_timeout(std::time::Duration::from_secs(5)).map_err(e)?;
     conn.execute_batch("PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL;").map_err(e)?;
+    if let Some(p) = path {
+        keep_old(&conn, p)?;
+    }
     migrate(&conn)?;
     Ok(conn)
+}
+
+/// Bevor eine neue Version die Datenbank umbaut, bleibt der bisherige Stand als Kopie liegen. Die alte Version kann ihn weiter öffnen.
+fn keep_old(c: &Connection, path: &Path) -> Res<()> {
+    let v = version(c)?;
+    if !(1..VERSION).contains(&v) {
+        return Ok(());
+    }
+    let copy = path.with_file_name(format!("Stand-vor-Aktualisierung-{}.sqlite", chrono::Local::now().format("%Y-%m-%d-%H%M%S-%3f")));
+    c.execute("VACUUM INTO ?", [copy.display().to_string()])
+        .map(|_| ())
+        .map_err(|m| format!("Vor der Aktualisierung ließ sich keine Sicherung anlegen, deshalb blieb alles beim alten Stand: {m}"))
 }
 
 /// Neue Spalten statt neuer Tabellen: Zahlungen merken sich, welche Buchung sie ausgleichen, und gestellte Rechnungen ihr PDF.
@@ -169,7 +184,30 @@ CREATE TABLE cash_counts(
   detail_json TEXT NOT NULL DEFAULT '{}', created TEXT NOT NULL);
 PRAGMA user_version = 4;
 "#;
-pub const VERSION: i64 = 4;
+/// Umstieg von anderen Programmen: Jede übernommene Zeile merkt sich ihren Import, damit er sich ganz zurücknehmen lässt.
+const V5: &str = r#"
+CREATE TABLE takeovers(
+  id INTEGER PRIMARY KEY, company_id INTEGER NOT NULL REFERENCES companies(id), kind TEXT NOT NULL, name TEXT NOT NULL, format TEXT NOT NULL, sha256 TEXT NOT NULL,
+  count INTEGER NOT NULL DEFAULT 0, debit INTEGER NOT NULL DEFAULT 0, credit INTEGER NOT NULL DEFAULT 0, backup TEXT NOT NULL DEFAULT '', detail_json TEXT NOT NULL DEFAULT '{}',
+  created TEXT NOT NULL, undone TEXT NOT NULL DEFAULT '');
+CREATE TABLE takeover_changes(
+  id INTEGER PRIMARY KEY, takeover_id INTEGER NOT NULL REFERENCES takeovers(id), object TEXT NOT NULL, object_id INTEGER NOT NULL, field TEXT NOT NULL, before TEXT, after TEXT);
+ALTER TABLE accounts ADD COLUMN takeover_id INTEGER;
+ALTER TABLE contacts ADD COLUMN takeover_id INTEGER;
+ALTER TABLE documents ADD COLUMN takeover_id INTEGER;
+ALTER TABLE entries ADD COLUMN takeover_id INTEGER;
+ALTER TABLE transactions ADD COLUMN takeover_id INTEGER;
+ALTER TABLE bank_accounts ADD COLUMN takeover_id INTEGER;
+CREATE INDEX entries_takeover ON entries(takeover_id) WHERE takeover_id IS NOT NULL;
+CREATE INDEX documents_takeover ON documents(takeover_id) WHERE takeover_id IS NOT NULL;
+CREATE INDEX documents_contact ON documents(contact_id, number);
+CREATE INDEX transactions_day ON transactions(bank_id, date, amount);
+CREATE INDEX entries_document ON entries(document_id) WHERE document_id IS NOT NULL;
+CREATE INDEX entries_tx ON entries(tx_id) WHERE tx_id IS NOT NULL;
+CREATE INDEX allocations_entry ON allocations(entry_id);
+PRAGMA user_version = 5;
+"#;
+pub const VERSION: i64 = 5;
 
 fn version(c: &Connection) -> Res<i64> {
     c.query_row("PRAGMA user_version", [], |r| r.get(0)).map_err(e)
@@ -186,7 +224,7 @@ fn migrate(c: &Connection) -> Res<()> {
     }
     c.execute_batch("BEGIN IMMEDIATE").map_err(e)?;
     let run = || -> Res<()> {
-        for (n, sql) in [(0, SCHEMA), (1, V2), (2, V3), (3, V4)] {
+        for (n, sql) in [(0, SCHEMA), (1, V2), (2, V3), (3, V4), (4, V5)] {
             if version(c)? <= n {
                 c.execute_batch(sql).map_err(e)?;
             }
@@ -479,7 +517,16 @@ pub fn personal_account(c: &Connection, co: &Company, contact: i64, direction: &
         return Ok(cur);
     }
     let max = int(c, &format!("SELECT MAX(CAST({col} AS INTEGER)) FROM contacts WHERE company_id=?"), params![co.id])?.max(start);
-    let no = (max + 1).to_string();
+    // Debitoren reichen bis 69999, Kreditoren bis 99999. Danach füllt die App Lücken.
+    let taken = |n: i64| int(c, &format!("SELECT COUNT(*) FROM contacts WHERE company_id=? AND {col}=?"), params![co.id, n.to_string()]).map(|x| x > 0);
+    let mut no = max + 1;
+    if no > if start < 70000 { 69999 } else { 99999 } {
+        no = start + 1;
+        while taken(no)? {
+            no += 1;
+        }
+    }
+    let no = no.to_string();
     exec(c, &format!("UPDATE contacts SET {col}=?, {flag}=1 WHERE id=? AND company_id=?"), params![no, contact, co.id])?;
     Ok(no)
 }

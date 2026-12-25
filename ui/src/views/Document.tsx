@@ -1,9 +1,9 @@
-import { ArrowRight, Check, CircleAlert, Download, FileCheck2, FileText, Lightbulb, Minus, Plus, QrCode, RotateCcw, Split as SplitIcon, Trash2, Undo2, ZoomIn, ZoomOut } from 'lucide-react'
+import { ArrowRight, Check, CircleAlert, Download, FileCheck2, FileText, Lightbulb, Minus, Plus, QrCode, RefreshCw, RotateCcw, Split as SplitIcon, Trash2, Undo2, ZoomIn, ZoomOut } from 'lucide-react'
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react'
 import { errText, useAction, useApp, type Account } from '../app'
 import { addDays, date, dateTime, eur, money, plural, today } from '../fmt'
 import { call, reveal, saveFile, SHOW_FILE, type Json } from '../host'
-import { AccountPicker, Amount, Button, DateInput, Field, IconButton, Loading, MoneyInput, Segmented, Select, Tag, TaxSelect, TextInput, useIncoming } from '../ui'
+import { AccountPicker, Amount, Button, DateInput, Field, HelpButton, IconButton, Loading, MoneyInput, Segmented, Select, Tag, TaxSelect, TextInput, useIncoming } from '../ui'
 import { GiroDialog } from './Pay'
 
 interface Box { page: number; x: number; y: number; w: number; h: number }
@@ -97,6 +97,17 @@ export const DocForm = forwardRef<DocHandle, { doc: Json; onChange: (d: Json) =>
     return pending.current
   }, [doc.id, onChange, toast])
 
+  const [reading, setReading] = useState(false)
+  const reread = async () => {
+    setReading(true)
+    await pending.current
+    const r = await run(() => call('doc.reread', { id: doc.id }))
+    setReading(false)
+    if (!r) return
+    onChange(r); bump()
+    if (r.fields?.unread) toast('Das Lesen hat wieder nicht geklappt. Trage die Felder selbst ein oder versuche es nach einem Neustart von Buchhaltungspro noch einmal. Mehr dazu steht in der Hilfe unter „nicht gelesen“.', { error: true })
+    else toast('Beleg gelesen. Was du schon eingetragen hattest, ist geblieben.')
+  }
   const sending = useRef(false)
   const confirm = async () => {
     if (sending.current) return false
@@ -170,6 +181,8 @@ export const DocForm = forwardRef<DocHandle, { doc: Json; onChange: (d: Json) =>
     <div className="doc-form">
       {giro && <GiroDialog id={doc.id} onClose={() => setGiro(false)} />}
       <div className="doc-scroll">
+        {editable && doc.fields?.unread && <section className="unread" role="status"><p><CircleAlert size={15} />{doc.fields.unread}</p>
+          <Button icon={<RefreshCw size={15} />} busy={reading} onClick={reread}>{reading ? 'Ich lese noch einmal' : 'Noch einmal lesen'}</Button></section>}
         {er && <section className="einvoice"><header><FileCheck2 size={16} /><h3>E-Rechnung</h3><Tag tone={er.problems?.length ? 'amber' : 'green'}>{er.format}</Tag></header>
           <p className="soft">Die Werte stammen aus den Daten der Datei, nicht aus der Texterkennung.</p>
           {er.lines?.length > 0 && <details><summary>{plural(er.lines.length, 'Position', 'Positionen')}</summary><table className="booking"><thead><tr><th>Leistung</th><th className="r">Menge</th><th className="r">Netto</th></tr></thead><tbody>{er.lines.map((l: Json, i: number) => <tr key={i}><td>{l.text}</td><td className="r num">{String(l.qty).replace(/(\.\d*?)0+$/, '$1').replace(/\.$/, '').replace('.', ',')}</td><td className="r num">{money(l.net)}</td></tr>)}</tbody></table></details>}
@@ -240,7 +253,7 @@ export const DocForm = forwardRef<DocHandle, { doc: Json; onChange: (d: Json) =>
           <Button kind="ghost" icon={<Trash2 size={15} />} onClick={() => status('verworfen', 'Beleg verworfen.')}>Verwerfen</Button><i className="grow" />
           <Button kind="primary" icon={<Check size={16} />} busy={busy} keys="⌘↩" onClick={confirm}>Buchen</Button>
         </> : <>
-          {doc.status === 'gebucht' && !doc.invoice_id && (doc.entry_locked ? <Button icon={<Undo2 size={15} />} busy={busy} onClick={storno}>Stornieren</Button> : <Button icon={<Undo2 size={15} />} busy={busy} onClick={unbook}>Buchung zurücknehmen</Button>)}
+          {doc.status === 'gebucht' && !doc.invoice_id && (doc.entry_locked || doc.read_method === 'umstieg' ? <Button icon={<Undo2 size={15} />} busy={busy} onClick={storno}>Stornieren</Button> : <Button icon={<Undo2 size={15} />} busy={busy} onClick={unbook}>Buchung zurücknehmen</Button>)}
           {doc.status === 'verworfen' && <Button icon={<RotateCcw size={15} />} busy={busy} onClick={() => status('neu', 'Beleg liegt wieder im Eingang.')}>Wiederherstellen</Button>}
           {doc.status === 'storniert' && !doc.invoice_id && <Button icon={<ArrowRight size={15} />} busy={busy} onClick={async () => { await status('neu', 'Du kannst den Beleg jetzt neu buchen.'); go('inbox', { id: doc.id }) }}>Neu buchen</Button>}
         </>}
@@ -265,7 +278,7 @@ export function DocumentPage() {
   if (!doc) return <Loading error={error} />
   return (
     <section className="page wide">
-      <header className="page-head" data-tauri-drag-region><div data-tauri-drag-region><h1 data-tauri-drag-region>{doc.partner || 'Beleg'}</h1><p className="sub">{[doc.number, date(doc.doc_date), eur(doc.gross)].filter(Boolean).join(' · ')}</p></div><div className="actions"><Button onClick={() => go('docs')}>Alle Belege</Button></div></header>
+      <header className="page-head" data-tauri-drag-region><div data-tauri-drag-region><h1 data-tauri-drag-region>{doc.partner || 'Beleg'}</h1><p className="sub">{[doc.number, date(doc.doc_date), eur(doc.gross)].filter(Boolean).join(' · ')}</p></div><div className="actions"><Button onClick={() => go('docs')}>Alle Belege</Button><HelpButton /></div></header>
       <div className="split doc-page"><Preview doc={doc} active={field} /><DocForm doc={doc} onChange={setDoc} onField={setField} onDone={() => undefined} /></div>
     </section>
   )

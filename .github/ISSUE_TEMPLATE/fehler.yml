@@ -29,4 +29,4 @@ body:
     id: version
     attributes:
       label: Version der App und des Systems
-      placeholder: Buchhaltungspro 0.1.0, Windows 11
+      placeholder: Buchhaltungspro 0.2.0, Windows 11

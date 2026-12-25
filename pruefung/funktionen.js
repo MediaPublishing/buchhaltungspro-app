@@ -9,7 +9,7 @@ const list = (m, p = {}) => api(m, { company: co, ...p })
 await step('Wiederkehrende Rechnung', async () => {
   const before = (await list('invoice.list')).length, kunde = (await list('contact.list')).find((c) => c.is_customer)
   await nav('Rechnungen'); await click('Wiederkehrend'); await click('Neue Vorlage'); await wait(() => $('.modal .item-row'), 'Vorlage')
-  await type(field('Kunde', $('.modal')), String(kunde.id)); await fill('Bezeichnung für dich', 'Wartung', '.modal')
+  await wait(() => [...field('Kunde', $('.modal')).options].some((o) => o.value === String(kunde.id)), 'Kundenliste'); await type(field('Kunde', $('.modal')), String(kunde.id)); await fill('Bezeichnung für dich', 'Wartung', '.modal')
   await type($('.modal .item textarea'), 'Wartung {MONAT} {JAHR}'); const p = $('.modal .item-row .money-input input'); await type(p, '250,00'); p.blur(); await sleep(150)
   check(/297,50/.test($('.modal .sums').textContent), 'Summe 297,50 € schon beim Schreiben'); await click('Speichern', '.modal'); await wait(() => /fällige Rechnung/.test(toast()), 'Hinweis')
   const after = await list('invoice.list'); check(after.length === before + 1 && after.some((i) => i.status === 'entwurf' && i.gross === 29750), 'Die heute fällige Rechnung liegt als Entwurf bereit')

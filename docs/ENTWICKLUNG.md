@@ -10,11 +10,13 @@ Buchhaltungspro läuft auf Mac (Apple Silicon, ab macOS 12) und Windows (64 Bit,
 |---|---|
 | `core/` | Rechenkern ohne Oberfläche: Konten, Steuern, Buchungen, Abgleich, Auswertungen, DATEV, PDF, Demo-Firma. Einziger Zugang: `App::call(methode, json)` |
 | `recognition/` | Texterkennung und Seitenbilder mit Bordmitteln: PDFKit und Vision auf dem Mac, Windows.Data.Pdf und Windows.Media.Ocr unter Windows (`win.rs`). PDF-Text liest dort `pdftext.rs` |
-| `src/` | Tauri-Hülle: Fenster, Dateidialoge, Prüfbilder |
+| `src/` | Tauri-Hülle: Fenster, Dateidialoge, Prüfbilder, Links nach außen (`links.rs`), Updates (`update.rs`) |
 | `ui/` | Oberfläche in React und TypeScript. Nur `ui/src/host.ts` kennt die Hülle |
+| `hilfe/` | `hilfe.json` mit allen Hilfetexten und häufigen Fragen |
 | `pruefung/` | Skripte, die die laufende App bedienen |
 | `site/` | Webseite und Empfang der Rückmeldungen, unabhängig von der App |
-| `herausgeben/` | Mac-App signieren und bei Apple prüfen lassen |
+| `herausgeben/` | Mac-App signieren und bei Apple prüfen lassen, Dateien für die Update-Suche erzeugen |
+| `adressen.json` | Webseite und GitHub-Projekt. Der Link zu den Issues braucht nur diese Adressen, die Suche nach Updates zusätzlich den Schlüssel |
 
 ## Erster Start
 
@@ -23,6 +25,28 @@ Ohne Firma zeigt die App den geführten Einstieg (`ui/src/views/Start.tsx`): ein
 ## Sicherung
 
 `core/src/vault.rs` packt Datenbank und Belege in eine verschlüsselte Datei und legt sie in jeden gewählten Ordner, zum Beispiel in iCloud Drive, Google Drive, Dropbox, OneDrive oder Nextcloud. Verschlüsselt wird vor dem Ablegen (Argon2id, XChaCha20-Poly1305). Der Zeitgeber in `src/main.rs` sichert alle 15 Minuten nach Änderungen und beim Beenden. Ob der Cloud-Dienst schon hochgeladen hat, sieht die App nicht. Prüfungen setzen `BP_HOME`, damit sie nie echte Cloud-Ordner berühren.
+
+## Umstieg
+
+`core/src/umstieg.rs` liest Kontakte, Anfangsbestände, offene Posten und Buchungen, `tabelle.rs` öffnet CSV (UTF-8, Windows-1252, UTF-16) und XLSX, die Oberfläche steht in `ui/src/views/Umstieg.tsx`. Die Vorschau führt den Import vollständig aus und verwirft ihn wieder, Vorschau und Übernahme nutzen also denselben Weg. Vor der Übernahme entsteht `Stand-vor-Import-….sqlite`. Jeder Import merkt sich, was er angelegt hat, und lässt sich als Ganzes zurücknehmen, solange nichts davon festgeschrieben ist. Kontakte und Konten, die inzwischen anderswo gebraucht werden, bleiben dabei stehen und werden genannt.
+
+Spalten erkennt `detect` zuerst an genau gleichen, dann an ähnlichen Überschriften. Neue Schreibweisen gehören in die Namensliste des jeweiligen Feldes. Was in einer Datei steckt, entscheidet `guess` nach denselben Listen. Kontoauszüge und unklare Tabellen lehnt es ab, dann wählt der Mensch.
+
+Ein ZIP zerlegt `tabelle::unpack` im Arbeitsspeicher, auf die Platte schreibt es nichts. Grenzen: 20 MB gepackt, 500 Einträge, 20 MB je Tabelle und 60 MB zusammen, gezählt beim Entpacken. Pfade mit `..`, Laufwerk oder Schrägstrich am Anfang führen zur Absage. Danach läuft jede Tabelle einzeln durch die Vorschau und lässt sich einzeln zurücknehmen.
+
+Aus dem DATEV-Format liest der Import drei Kategorien: 21 (Buchungsstapel), 16 (Debitoren und Kreditoren) und 20 (Kontenbeschriftungen). Bei 16 stehen die ersten zehn Spalten nach der Beschreibung von DATEV fest. Anschrift, Telefon, E-Mail und IBAN dahinter zählen nur, wenn ihre Überschrift passt. Beschriftungen sind kein eigener Import, sie benennen nur Konten, die durch Buchungen neu entstehen.
+
+**Lexware Office und sevDesk sind nur mit nachgebauten Dateien geprüft, nicht mit einem echten Export.** Alle Daten darin sind erfunden (`core/tests/umstieg.rs`, Tests mit `nachgebaut` im Namen). Belegt sind bei Lexware die Dateinamen im ZIP und die Überschriften der Kontaktvorlage, bei sevDesk nur Kategorie, Organisation, Kundennummer, das ausgeschriebene Land und eigene Zeilen für Ansprechpartner mit derselben Kundennummer. Weitere Spaltennamen von sevDesk erst eintragen, wenn ein echter Export vorliegt.
+
+Ältere Datenbanken stellt `core/src/db.rs` beim Öffnen um und legt vorher eine Kopie an. `recognition/tests/daten/` enthält Datenbanken, die 0.1.0 selbst geschrieben hat, dazu deren eigene Ausgaben. Der Generator `erzeugen.rs` läuft nur im alten Quellstand. Diese Dateien nie neu erzeugen, sonst prüft der Test nur noch sich selbst.
+
+## Hilfe
+
+`hilfe/hilfe.json` hat zwei Teile. `bildschirme` ist nach dem Namen der Ansicht aus `ui/src/main.tsx` geordnet: `titel`, `kurz`, `schritte` und `faq` mit den Kennungen passender Fragen. `faq` ist eine Liste mit `id`, `thema`, `frage`, `antwort` (Absätze) und `suche` (weitere Suchwörter). Alles ist reiner Text ohne Auszeichnung, auch die Webseite kann die Datei so lesen. `core/tests/hilfe.rs` meldet eine Ansicht ohne Hilfe und Verweise ins Leere.
+
+## Nicht amtlich geprüft
+
+`core/src/pruefstand.rs` führt XRechnung, SEPA, DATEV sowie Konten und Kennzahlen 2027. Solange `proof` leer ist, zeigt die App den Hinweis an allen passenden Stellen. Er verschwindet erst, wenn dort eine vorhandene Datei unter `docs/nachweise/` steht, ein Test vergleicht beides. Den Ordner gibt es noch nicht, weil noch kein Nachweis vorliegt. Ein Nachweis enthält: was geprüft wurde, womit (Prüfprogramm samt Version oder Name der prüfenden Stelle), wann, mit welcher Version der App, die geprüften Dateien aus der Demo-Firma und das vollständige Ergebnis. Eine eigene Durchsicht zählt nicht.
 
 ## Bauen
 
@@ -42,6 +66,33 @@ Entsteht auf einem Windows-Rechner von GitHub, nur auf Knopfdruck: `gh workflow 
 ### Herausgeben
 
 `herausgeben/mac.sh` baut die Mac-App, signiert sie mit einer vorhandenen Developer ID und erstellt die Installationsdatei. Mit dem Namen eines `notarytool`-Profils reicht es App und Datei bei Apple ein und heftet das Ergebnis an, ohne Profil wird nichts hochgeladen. Das Windows-Programm kommt aus dem Windows-Lauf. Beide Dateien und `SHA256SUMS.txt` gehören in ein Release mit der Versionsnummer aus `tauri.conf.json`. Danach in `site/_redirects` beide Ziele und in `site/index.html` Version und Dateigrößen anpassen und die Webseite neu veröffentlichen, sonst laden die Knöpfe weiter die alte Version.
+
+## Updates
+
+`src/update.rs` nutzt den Updater von Tauri. Die Adresse der Suche entsteht aus `adressen.json`: `<github>/releases/download/updates/latest.json`. Fehlt der öffentliche Schlüssel (`plugins.updater.pubkey` in `tauri.conf.json`), stellt die App keine Anfrage. Der Link zu den Issues geht auch ohne ihn.
+
+`latest.json` liegt immer im selben Release mit dem festen Namen `updates`, die Programme selbst liegen im Release ihrer Version. Der übliche Weg über `releases/latest` scheidet aus, weil GitHub dort Vorabversionen übergeht und bisher alle Ausgaben welche sind. Die Alternative wäre die Liste aller Releases über die Schnittstelle von GitHub. Sie braucht eigenen Code zum Auswählen und ist je Internetadresse auf wenige Anfragen in der Stunde begrenzt, das trifft Büros mit gemeinsamem Anschluss. Der feste Name kommt mit einer Anfrage aus, und der Herausgeber entscheidet bei jeder Ausgabe selbst, ob sie als Update angeboten wird.
+
+Von selbst sucht die App nur nach Zustimmung. Die Antwort steht in den Einstellungen unter `updates_auto`: `ja`, `nein`, alles andere heißt noch nicht gefragt. Das ältere `updates_aus` war nie veröffentlicht und zählt nicht. `vormerken` in `src/update.rs` prüft die Antwort und trägt den Tag (`updates_versuch`) vor der Anfrage ein, deshalb zählt auch eine gescheiterte Suche. „Jetzt suchen“ fragt immer und ändert die Antwort nicht. Beim Zurückspielen einer Sicherung bleiben alle Werte mit `updates_` so, wie sie auf dem Gerät waren (`restore` in `core/src/api.rs`).
+
+Die Frage stellt `UpdateAsk` in `ui/src/update.tsx`, sobald eine Firma offen ist und kein anderes Fenster im Weg steht. Ohne Schlüssel oder Adresse erscheint sie nicht. Sie wartet auf das Speichern: Scheitert es, bleibt sie mit einem Hinweis offen und es geht keine Anfrage hinaus.
+
+Die Anfrage enthält nur die Adresse und den Namen der Update-Bibliothek, keine Kennung und nicht einmal die eigene Version. Ein Test liest mit, was beim Server ankommt.
+
+Ablauf: laden, Signatur prüfen, Buchhaltung sichern (`Stand-vor-Update-….sqlite`), einspielen. Bricht ein Schritt ab, bleibt die alte Version stehen. Die Version gehört mit zur Signatur (`requireSignedVersion`), eine alte Version lässt sich also nicht als neue ausgeben. Unter Windows übernimmt das Installationsprogramm das Einspielen.
+
+### Updates herausgeben
+
+Für die Ausgaben aus diesem Projekt sind die Schritte 1 und 2 erledigt, der öffentliche Schlüssel ist eingetragen. Wer eine eigene Fassung herausgibt, braucht einen eigenen Schlüssel und eigene Adressen in `adressen.json`.
+
+1. **Schlüssel anlegen.** Das macht der Herausgeber einmal selbst, mit Kennwort und außerhalb des Projekts: `ui/node_modules/.bin/tauri signer generate -w <Ordner außerhalb>/buchhaltungspro-update.key`. Dieser Schlüssel ist unabhängig von der Developer ID von Apple.
+2. **Schlüssel aufbewahren.** Privater Schlüssel und Kennwort gehören an zwei getrennte sichere Orte und nie in Git. Geht der Schlüssel verloren, nehmen installierte Apps kein Update mehr an und alle müssen von Hand neu installieren. Wer ihn stiehlt, kann Updates unterschreiben.
+3. **Eintragen.** Inhalt der `.pub`-Datei in `tauri.conf.json`, vor dem Bauen. Die Projektadresse steht schon in `adressen.json`. Dann einmal ein Release mit dem Namen `updates` anlegen, als Vorabversion, damit es nie als neueste Ausgabe erscheint.
+4. **Je Version.** Nummer in `tauri.conf.json` und den drei `Cargo.toml` erhöhen, Mac-App bauen, signieren und bei Apple prüfen lassen, Windows-Programm holen. Erst danach `herausgeben/update.mjs` aufrufen, weil jede spätere Änderung an der App die Signatur ungültig macht. Das Skript schreibt Pakete und `latest.json` in einen neuen Ordner und lädt nichts hoch. Die Pakete kommen in das Release `v<Version>`. Erst wenn sie dort liegen, ersetzt `latest.json` die alte Datei im Release `updates`. Die Einstellung „Immutable releases“ von GitHub muss dafür aus sein.
+
+0.1.0 kennt keine Updates. Wer sie nutzt, installiert die erste Version mit Updates einmal von Hand.
+
+`pruefung/update-echt.sh` spielt den ganzen Weg auf dem Mac mit Wegwerfschlüsseln durch. Nur die Entwicklungsfassung liest dafür `BP_PRUEF_GITHUB`, `BP_PRUEF_UPDATE` und `BP_PRUEF_SCHLUESSEL`. `pruefung/update-ohne-datei.sh` zeigt, was die App sagt, solange im Release `updates` keine Datei liegt. Es fragt dafür wirklich bei GitHub an.
 
 ## Rückmeldungen
 
@@ -65,6 +116,13 @@ pruefung/lauf.sh steuerstatus target/pruefung/steuer --fresh # § 13b, Kleinunte
 pruefung/lauf.sh zugang target/pruefung/zugang               # Tastatur, Namen, Kontraste
 pruefung/lauf.sh funktionen target/pruefung/funktionen       # E-Rechnung, SEPA, Kasse, Planung, Abschluss, Sicherung
 pruefung/lauf.sh rueckmeldung target/pruefung/meldung         # Rückmeldung und Fehlerberichte, sendet nichts
+pruefung/lauf.sh umstieg target/pruefung/umstieg --fresh      # Import mit Fehlern, Dubletten, Umlauten, Rücknahme
+pruefung/lauf.sh umstieg-mehrere target/pruefung/umstieg2 --fresh # Mehrere Dateien auf einmal, Inhalt erkennen
+pruefung/lauf.sh hilfe target/pruefung/hilfe                  # Hilfe je Bildschirm, Suche, Hinweise „nicht amtlich geprüft“
+pruefung/lauf.sh update target/pruefung/update                # Link zu GitHub, ohne Schlüssel keine Suche, kein toter Knopf
+pruefung/lauf.sh unlesbar target/pruefung/unlesbar            # Texterkennung fällt aus, Beleg bleibt und wird später gelesen
+pruefung/update-frage.sh target/pruefung/update-frage         # Zustimmung zur Suche, ein lokaler Server zählt die Anfragen
+pruefung/update-echt.sh target/pruefung/update-echt           # Nur Mac: richtig und falsch signiertes Update ganz einspielen
 pruefung/fertige-app.sh target/pruefung/fertig
 target/debug/buchhaltungspro --screenshot shots/now.png --view inbox --theme dark --size 1360x860
 ```
@@ -73,15 +131,18 @@ Skripte laufen nur in der Entwicklungsfassung. Prüfbilder ohne `--data-dir` nut
 
 ## Bekannte Grenzen
 
-- Aufbau und Steuerschlüssel der DATEV-Datei beruhen auf allgemein bekanntem Wissen und sind nicht offiziell geprüft (`core/src/datev.rs`).
+- Der Aufbau der DATEV-Datei ist mit Beschreibung und Musterdatei von DATEV verglichen (developer.datev.de, 25.12.2026), nicht mit dem DATEV-Prüfprogramm geprüft und nicht in einer Kanzlei importiert (`core/src/datev.rs`).
 - Kontonummern und Kennzahlen der Voranmeldung vor echtem Einsatz abgleichen (`core/src/chart.rs`, `core/src/reports.rs`).
 - Weicht der Leistungsmonat vom Rechnungsmonat ab, warnt die App. In die DATEV-Datei schreibt sie das Leistungsdatum nicht.
 - Geschuldete Steuer nach § 13b UStG bucht die App auch für Kleinunternehmer. Auf Anlagekonten lehnt sie das ab. Der DATEV-Schlüssel 95 ist nur an einer Tabelle von 2023 geprüft. Die Erwerbsschwelle überwacht sie nicht.
 - Reihenfolge, Namen und Kontraste der Bedienelemente prüft `zugang`. Mit VoiceOver selbst ist die App nicht geprüft.
-- Die XRechnung (CII) folgt den veröffentlichten Regeln der KoSIT, der offizielle Prüfer lief nicht darüber. ZUGFeRD-PDFs liest die App, sie schreibt keine.
-- Die SEPA-Datei (pain.001.001.09) ist nicht gegen das Schema der Deutschen Kreditwirtschaft geprüft. Vor dem ersten echten Lauf mit einer kleinen Überweisung testen.
+- Die XRechnung (CII) folgt den veröffentlichten Regeln der KoSIT. Beispielrechnungen mit dem Prüfprogramm der KoSIT (1.6.3, XRechnung 3.0.2) geprüft: 14 von 14 bestanden, auch beide Rabattfälle (Stand `7f759ab`, 25.12.2026). Ein negativer Einzelpreis verstößt gegen BR-27, deshalb steht das Minus an der Menge. Das ist keine Prüfung durch eine amtliche Stelle. Die Dateien schreibt `XML_ABLAGE=<Ordner> cargo test -p bp-core --test funktionen e_rechnung` (`rabatt.xml`, `rabatt-storno.xml` und die Steuerfälle). ZUGFeRD-PDFs liest die App, sie schreibt keine.
+- Zur SEPA-Datei (pain.001.001.09): Beispieldateien gegen das Schema der Deutschen Kreditwirtschaft für die Fassungen 3.7 und 3.8 geprüft, mit der Spezifikation 3.9 verglichen, noch nicht bei einer Bank getestet. Vor dem ersten echten Lauf mit einer kleinen Überweisung testen.
+- Namen in der SEPA-Datei und im GiroCode wandelt `latin` in `core/src/sepa.rs` in lateinische Grundbuchstaben um. Gingen dabei Buchstaben verloren, gibt es keine Datei und keinen Code, sondern einen Hinweis auf den Kontakt oder die Firmendaten.
+- Fällt die Texterkennung aus, versucht `recognition/` es sechsmal über knapp acht Sekunden. Danach liegt der Beleg ungelesen im Eingang (`fields.unread`), `doc.reread` liest ihn neu. Auf dem Mac richtet das System sein Lesemodell für jedes neue Programm rund 45 Sekunden lang ein und legt es unter `~/Library/Caches` ab. In Messungen am 25.12.2026 missglückte das bei 12 GB freiem Platz (Platte zu 99 % voll) oft mit `CRImageReaderError error 1`. Danach scheiterte im selben Programm jeder Versuch, auch mit neuer Anfrage, älterer Fassung oder nach 45 Sekunden, und ein neuer Start half nicht immer. Mit 26 GB frei lief `cargo test` zweimal ohne diesen Fehler. Richteten sich im gemeinsamen Lauf von `pruefung/alle.sh` drei frisch gebaute Programme zugleich ein, kam er wieder: Einmal gelang der dritte Versuch, zweimal lag der Beleg ungelesen im Eingang. Die Ursache liegt in macOS und ist nicht geklärt. Tests mit echten Fotos (`recognition/tests/kernablauf.rs`, `seiten.rs`, `ausfall.rs`) können deshalb auf einem ausgelasteten Mac scheitern. Für Prüfungen lässt `BP_PRUEF_TEXTERKENNUNG=<Datei>` in der Entwicklungsfassung jedes Lesen scheitern, solange die Datei fehlt.
 - Die Kasse ist ein Kassenbuch für eine offene Ladenkasse, keine Registrierkasse mit technischer Sicherheitseinrichtung.
 - Nicht enthalten: Bank-, ELSTER-, DATEV- und E-Mail-Verbindung, Lohn, Shop-Anbindung, Kostenstellen, mehrere Nutzer. Umsatzsteuer und EU-Meldung überträgst du selbst.
+- Updates sind mit einem Wegwerfschlüssel und einem lokalen Server geprüft, noch nicht mit einem echten Release. Das Einspielen unter Windows ist nicht geprüft.
 - Selbst gebaute Apps sind nur lokal signiert.
 - Das Windows-Programm ist nicht signiert, Windows warnt beim ersten Start. HEIC-Fotos brauchen dort die HEIF-Erweiterung aus dem Microsoft Store.
 - Für den Browser fehlen ein Serverteil, ein Ersatz für `recognition/` und eine passende `host.ts`.

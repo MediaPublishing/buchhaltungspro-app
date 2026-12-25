@@ -6,9 +6,9 @@ export type Json = any
 export interface OutFile { name: string; b64: string }
 
 declare global {
-  interface Window { __START__?: { view: string; theme: string; check: boolean; script: boolean; os?: string } }
+  interface Window { __START__?: { view: string; theme: string; check: boolean; script: boolean; os?: string; github?: boolean } }
 }
-export const start = window.__START__ ?? { view: '', theme: '', check: false, script: false }
+export const start = window.__START__ ?? { view: '', theme: '', check: false, script: false, github: false }
 
 export const isMac = start.os !== 'windows'
 document.documentElement.dataset.os = isMac ? 'macos' : 'windows'
@@ -33,8 +33,16 @@ export const call = <T = Json>(method: string, params: Record<string, unknown> =
 /** Programmversion, System und die Stelle eines Absturzes beim letzten Mal */
 export const diagnose = () => invoke<{ version: string; os_version: string; arch: string; database: number; crash: string }>('diagnose')
 export const forgetCrash = () => invoke<void>('forget_crash')
-/** Öffnet eine Seite von buchhaltungspro.pages.dev im Browser */
+/** Öffnet eine feste Seite im Browser: Webseite, Mitmachen, Issues oder Versionen. Welche es gibt, steht in src/links.rs. */
 export const openPage = (page: string) => invoke<void>('open_page', { page })
+export interface UpdateStatus { ready: boolean; why: string; version: string; consent: 'offen' | 'ja' | 'nein'; last: string }
+export interface Found { version: string; current: string; notes: string }
+export const updateStatus = () => invoke<UpdateStatus>('update_status')
+/** Sucht eine neue Version. Mit `auto` nur nach einem Ja und höchstens einmal am Tag. */
+export const checkUpdate = (auto: boolean) => invoke<Found | null>('update_check', { auto })
+/** Spielt die gefundene Version ein und liefert den Pfad der Sicherung davor */
+export const installUpdate = () => invoke<string>('update_install')
+export const restartApp = () => invoke<void>('update_restart')
 export const saveFile = (file: OutFile) => invoke<string | null>('save_file', { file })
 export const saveFolder = (folder: string, files: OutFile[]) => invoke<string | null>('save_folder', { folder, files })
 export const backup = () => invoke<string | null>('backup')

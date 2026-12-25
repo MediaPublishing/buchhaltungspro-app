@@ -25,6 +25,9 @@ Installation und erste Schritte: **[Anleitung](docs/ANLEITUNG.md)**
 - **Rechnungen:** schreiben, wiederholen, mahnen, als PDF mit GiroCode oder XRechnung sichern.
 - **Auswertungen:** EÜR, BWA, Summen und Salden, offene Posten, Werte für die Umsatzsteuer-Voranmeldung.
 - **Monatsende:** Checkliste, Festschreibung, Storno statt Löschen, Änderungsprotokoll, Buchungsdatei im DATEV-Format.
+- **Umstieg:** Kontakte, offene Posten, Buchungen und Anfangsbestände aus CSV, Excel oder DATEV-Format, auch als ZIP, mit Prüfung vorab und Rücknahme.
+- **Hilfe:** Erklärung je Bildschirm und durchsuchbare Fragen, ohne Internet.
+- **Updates:** Ab 0.2.0 fragt die App beim ersten Start, ob sie einmal am Tag nach neuen Versionen suchen darf. Eingespielt wird nur, was du bestätigst. Die Auslieferung darüber ist noch nicht eingerichtet, bis dahin lädst du neue Versionen von Hand.
 - **Außerdem:** Kassenbuch, Liquiditätsplanung, SEPA-Datei, mehrere Firmen, verschlüsselte Sicherung, Bedienung komplett per Tastatur, hell und dunkel.
 
 <table><tr>
@@ -34,7 +37,7 @@ Installation und erste Schritte: **[Anleitung](docs/ANLEITUNG.md)**
 
 ## Was sie nicht kann
 
-Bank, ELSTER, DATEV und E-Mail sind nicht direkt verbunden. Lohn, Shops und mehrere Nutzer gibt es nicht. DATEV-Datei, XRechnung und SEPA-Datei sind noch nicht mit den offiziellen Prüfprogrammen geprüft, Kontonummern und Kennzahlen für 2027 nicht amtlich abgeglichen. Die ganze Liste steht in der [Anleitung](docs/ANLEITUNG.md#was-die-app-nicht-kann).
+Bank, ELSTER, DATEV und E-Mail sind nicht direkt verbunden. Lohn, Shops und mehrere Nutzer gibt es nicht. DATEV-Datei, XRechnung und SEPA-Datei sind nicht amtlich geprüft, Kontonummern und Kennzahlen für 2027 nicht amtlich abgeglichen. Die ganze Liste steht in der [Anleitung](docs/ANLEITUNG.md#was-die-app-nicht-kann).
 
 ## Selbst bauen
 

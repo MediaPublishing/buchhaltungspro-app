@@ -24,7 +24,7 @@ impl Recognizer for Zeilen {
                 .collect(),
             None => vec![],
         };
-        Ok(Analysis { pages: vec![PageImage { mime: "image/png".into(), width: 10, height: 14, bytes: vec![1] }], page_count: 1, lines, method: "Test".into() })
+        Ok(Analysis { pages: vec![PageImage { mime: "image/png".into(), width: 10, height: 14, bytes: vec![1] }], page_count: 1, lines, method: "Test".into(), ..Default::default() })
     }
 }
 
@@ -194,6 +194,40 @@ fn e_rechnung_schreiben() {
     assert_eq!(r["einvoice"]["possible"], false);
 }
 
+/// BR-27: Der Einzelpreis einer E-Rechnung darf nicht negativ sein. Rabatt steht dort als negative Menge.
+/// Mit XML_ABLAGE=<Ordner> bleiben die Dateien für das Prüfprogramm der KoSIT liegen.
+#[test]
+fn rabatt_steht_in_der_e_rechnung_als_negative_menge() {
+    let t = T::new(firma());
+    let k = t.call("contact.save", json!({ "name": "Kunde GmbH", "is_customer": true, "street": "Weg 5", "zip": "54321", "city": "Ort", "country": "DE", "email": "a@b.example" }))["id"].clone();
+    let items = json!([{ "text": "Beratung", "qty": 2000, "unit": "Std.", "price": 10_000, "rate": 19 }, { "text": "Rabatt", "qty": 1000, "unit": "", "price": -5_000, "rate": 19 }, { "text": "Rückgabe", "qty": -1500, "unit": "Stk", "price": -2_000, "rate": 19 }]);
+    let i = t.call("invoice.save", json!({ "kind": "rechnung", "contact_id": k, "date": "2026-11-05", "service_date": "2026-11-04", "due_date": "2026-11-19", "tax_mode": "regel", "items": items }));
+    let r = t.call("invoice.issue", json!({ "id": i["id"] }));
+    let pruefe = |id: &Value, name: &str, mengen: [&str; 3], summen: [&str; 3], brutto: &str| {
+        let xml = text(&t.call("invoice.xml", json!({ "id": id })));
+        assert!(!xml.contains("<ram:ChargeAmount>-"), "{xml}");
+        let werte = |tag: &str| xml.split(&format!("<ram:{tag}")).skip(1).map(|p| p.split_once('>').unwrap().1.split('<').next().unwrap().to_string()).collect::<Vec<_>>();
+        assert_eq!(werte("ChargeAmount"), ["100.00", "50.00", "20.00"]);
+        assert_eq!(werte("BilledQuantity"), mengen);
+        assert_eq!(werte("LineTotalAmount")[..3], summen);
+        assert_eq!(werte("GrandTotalAmount"), [brutto]);
+        let e = bp_core::einvoice::parse(xml.as_bytes()).unwrap();
+        assert!(e.problems().is_empty(), "{:?}", e.problems());
+        if let Ok(dir) = std::env::var("XML_ABLAGE") {
+            std::fs::write(format!("{dir}/{name}.xml"), xml).unwrap();
+        }
+    };
+    pruefe(&r["id"], "rabatt", ["2", "-1", "1.5"], ["200.00", "-50.00", "30.00"], "214.20");
+    // Rechnung und PDF zeigen den Rabatt weiter so, wie er eingegeben wurde
+    let g = t.call("invoice.get", json!({ "id": r["id"] }));
+    assert_eq!((g["items"][1]["qty"].as_i64(), g["items"][1]["price"].as_i64()), (Some(1000), Some(-5_000)));
+    let pdf = B64.decode(t.call("invoice.pdf", json!({ "id": r["id"] }))["b64"].as_str().unwrap()).unwrap();
+    let hex: String = "-50,00".bytes().map(|b| format!("{b:02X}")).collect();
+    assert!(String::from_utf8_lossy(&pdf).to_uppercase().contains(&hex), "im PDF steht der Einzelpreis mit Minus");
+    let s = t.call("invoice.cancel", json!({ "id": r["id"], "date": "2026-11-07" }));
+    pruefe(&s["id"], "rabatt-storno", ["-2", "1", "-1.5"], ["-200.00", "50.00", "-30.00"], "-214.20");
+}
+
 #[test]
 fn e_rechnung_je_steuerfall() {
     for (extra, land, mode, rate, cat, reason) in [
@@ -282,6 +316,126 @@ fn zahlungsdatei() {
     // Der GiroCode trägt denselben Betrag
     let g = t.call("doc.giro", json!({ "id": b }));
     assert_eq!((g["amount"].as_i64(), g["rows"].as_array().unwrap().len() > 20), (Some(11900), true));
+}
+
+#[test]
+fn zahlungsdatei_mit_fremden_schriftzeichen() {
+    let t = T::new(firma());
+    let bank = t.bank();
+    t.call("bank.save", json!({ "id": bank, "name": "Konto", "iban": IBAN_A, "opening": 1_000_000, "opening_date": "2026-01-01" }));
+    let p = |ids: Value| json!({ "bank_id": bank, "date": heute(1), "ids": ids });
+    // Eine gebuchte Rechnung unter anderem Namen, ohne Rechnungsnummer
+    let rechnung = |name: &str, number: &str| {
+        let d = t.beleg(&["Papierwerk GmbH", &format!("Rechnungsnummer: {}", db::now()), &format!("Notiz {name}"), "Rechnungsdatum: 01.12.2026", "Netto 100,00", "zzgl. 19 % MwSt. 19,00", "Gesamtbetrag 119,00 EUR", &format!("IBAN {IBAN_B}")]);
+        let k = t.patch(&d, json!({ "partner": name, "number": number }));
+        assert_eq!(k["partner"], name);
+        t.call("doc.confirm", json!({ "id": d["id"] }));
+        d["id"].clone()
+    };
+    let a = rechnung("Łódź Ščit s.r.o.", "FV/Ž-7");
+    let b = rechnung("日本文化", "");
+    let xml = text(&t.call("sepa.create", p(json!([a]))));
+    for s in ["<Cdtr><Nm>Lodz Scit s.r.o.</Nm></Cdtr>", "<Ustrd>FV/Z-7</Ustrd>", "<Dbtr><Nm>Pruefwerk</Nm></Dbtr>"] {
+        assert!(xml.split_whitespace().collect::<Vec<_>>().join(" ").replace("> <", "><").contains(s), "{s} fehlt: {xml}");
+    }
+    // Ohne lateinischen Namen entsteht nichts, auch kein Eintrag über eine Datei
+    let laeufe = || t.call("sepa.list", json!({}))["runs"].as_array().unwrap().len();
+    let m = t.try_call("sepa.create", p(json!([b]))).unwrap_err();
+    assert!(m.contains("„日本文化“") && m.contains("lateinische Schreibweise") && m.contains("„Kontakte“"), "{m}");
+    assert_eq!(laeufe(), 1);
+    let g = t.try_call("doc.giro", json!({ "id": b })).unwrap_err();
+    assert!(g.contains("„日本文化“") && g.contains("„Kontakte“"), "{g}");
+    assert_eq!(t.call("doc.giro", json!({ "id": a }))["name"], "Lodz Scit s.r.o.");
+
+    // Der genannte Weg hilft: Name beim Kontakt ändern. Der gebuchte Beleg bleibt, wie er war.
+    let mut k = t.call("contact.list", json!({ "q": "日本文化" }))[0].clone();
+    k["name"] = json!("Nihon Bunka K.K.");
+    t.call("contact.save", k);
+    let xml = text(&t.call("sepa.create", p(json!([b]))));
+    assert!(xml.contains("<Nm>Nihon Bunka K.K.</Nm>") && xml.contains(&format!("<Ustrd>Rechnung vom Beleg {b}</Ustrd>")), "{xml}");
+    let g = t.call("doc.giro", json!({ "id": b }));
+    assert_eq!((&g["name"], &g["purpose"]), (&json!("Nihon Bunka K.K."), &json!(format!("Rechnung vom Beleg {b}"))));
+    assert_eq!(t.call("doc.get", json!({ "id": b }))["partner"], "日本文化");
+
+    // Dasselbe für die eigene Firma
+    t.call("company.update", json!({ "name": "Ёлка" }));
+    let mut q = p(json!([a]));
+    q["again"] = json!(true);
+    let m = t.try_call("sepa.create", q).unwrap_err();
+    assert!(m.contains("deine Firma „Ёлка“") && m.contains("„Einstellungen“"), "{m}");
+    assert_eq!(laeufe(), 2);
+}
+
+/// Liest wie `Zeilen`, fällt aber auf Wunsch aus
+struct Launisch(std::sync::Arc<std::sync::atomic::AtomicBool>, std::sync::Arc<std::sync::atomic::AtomicUsize>);
+impl Recognizer for Launisch {
+    fn analyze(&self, bytes: &[u8], mime: &str) -> Result<Analysis, String> {
+        self.1.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let an = Zeilen.analyze(bytes, mime)?;
+        // Erste Zeile „teil“: eine von zwei Seiten geht noch
+        let part = an.lines.iter().any(|l| l.text == "teil");
+        Ok(match self.0.load(std::sync::atomic::Ordering::SeqCst) {
+            true => Analysis { lines: if part { an.lines } else { vec![] }, unread: "Die Texterkennung hat nicht geklappt.".into(), ..Default::default() },
+            false => an,
+        })
+    }
+}
+
+#[test]
+fn ungelesener_beleg_bleibt_im_eingang() {
+    use std::sync::{atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst}, Arc};
+    let (aus, zahl) = (Arc::new(AtomicBool::new(true)), Arc::new(AtomicUsize::new(0)));
+    let mut t = T::new(firma());
+    t.app = App::open(None, Box::new(Launisch(aus.clone(), zahl.clone()))).unwrap();
+    t.co = t.app.call("company.create", &json!({ "name": "Prüfwerk", "chart": "SKR03" })).unwrap()["id"].as_i64().unwrap();
+    let datei = |n: u32, extra: &str| json!({ "name": "Foto.pdf", "b64": B64.encode(format!("%PDF-TEST\n0.1|0.05|Papierwerk GmbH\n0.1|0.1|Rechnungsnummer: PN-{n}\n0.1|0.15|Rechnungsdatum: 01.12.2026\n0.1|0.3|zzgl. 19 % MwSt. 19,00\n0.1|0.35|Gesamtbetrag 119,00 EUR{extra}")) });
+
+    let r = t.call("doc.import", datei(1, ""));
+    assert_eq!((&r["duplicate"], &r["unread"]), (&json!(false), &json!(true)));
+    let d = t.call("doc.get", json!({ "id": r["id"] }));
+    assert_eq!((&d["partner"], &d["number"], &d["doc_date"], &d["gross"]), (&json!(""), &json!(""), &json!(""), &json!(0)));
+    assert!(d["fields"]["unread"].as_str().unwrap().contains("Original ist gespeichert"));
+    assert!(d["history"][0]["summary"].as_str().unwrap().contains("nicht gelesen"));
+    let l = t.call("doc.list", json!({ "status": "neu" }));
+    assert_eq!((&l[0]["unread"], &l[0]["safe"]), (&json!(true), &json!(false)));
+    // Dieselbe Datei noch einmal: Dublette, ohne dass die Texterkennung wieder anläuft
+    let n = zahl.load(SeqCst);
+    assert_eq!(t.call("doc.import", datei(1, ""))["duplicate"], true);
+    assert_eq!(zahl.load(SeqCst), n);
+
+    // Weiter gestört: Der Beleg bleibt, wie er ist
+    assert!(t.call("doc.reread", json!({ "id": r["id"] }))["fields"]["unread"].is_string());
+    // Von Hand Eingetragenes überschreibt der neue Versuch nicht
+    t.patch(&d, json!({ "number": "Von Hand 7" }));
+    aus.store(false, SeqCst);
+    let d = t.call("doc.reread", json!({ "id": r["id"] }));
+    assert_eq!((&d["partner"], &d["number"], &d["doc_date"], &d["gross"], &d["tax_rate"]), (&json!("Papierwerk GmbH"), &json!("Von Hand 7"), &json!("2026-12-01"), &json!(11900), &json!("19")));
+    assert!(d["fields"]["unread"].is_null() && d["positions"][0]["gross"] == 11900, "{d}");
+    assert!(t.try_call("doc.reread", json!({ "id": r["id"] })).unwrap_err().contains("schon gelesen"));
+
+    // Nach dem zweiten Anlauf steht alles so da, als hätte es gleich geklappt
+    aus.store(true, SeqCst);
+    let spaet = t.call("doc.import", datei(2, ""))["id"].clone();
+    aus.store(false, SeqCst);
+    let spaet = t.call("doc.reread", json!({ "id": spaet }));
+    let gleich = t.call("doc.import", datei(3, ""))["id"].clone();
+    let gleich = t.call("doc.get", json!({ "id": gleich }));
+    for k in ["partner", "contact_id", "doc_date", "due_date", "gross", "tax_amount", "tax_rate", "direction", "paid_by", "iban", "read_method", "positions", "suggestion", "warnings"] {
+        assert_eq!(spaet[k], gleich[k], "{k}");
+    }
+    t.patch(&spaet, json!({ "partner": "Papierwerk GmbH" }));
+    t.call("doc.confirm", json!({ "id": spaet["id"] }));
+
+    // Fehlt nur ein Teil, bleiben die gelesenen Felder. Sicher ist der Beleg damit nicht.
+    aus.store(true, SeqCst);
+    let teil = t.call("doc.import", datei(4, "\n0.1|0.9|teil"))["id"].clone();
+    let d = t.call("doc.get", json!({ "id": teil }));
+    assert!(d["gross"] == 11900 && d["read_method"] == "teilweise gelesen" && d["fields"]["unread"].as_str().unwrap().contains("Ein Teil der Seiten fehlt"), "{d}");
+    assert_eq!(t.call("doc.list", json!({ "status": "neu" })).as_array().unwrap().iter().find(|d| d["id"] == teil).unwrap()["safe"], false);
+    // Gebucht wird nichts mehr neu gelesen
+    t.call("doc.confirm", json!({ "id": teil }));
+    assert!(t.try_call("doc.reread", json!({ "id": teil })).is_err());
+    t.balanced();
 }
 
 #[test]

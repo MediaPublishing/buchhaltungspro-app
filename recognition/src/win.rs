@@ -1,5 +1,5 @@
 //! Windows-Bordmittel: Seitenbilder über Windows.Data.Pdf, Texterkennung über Windows.Media.Ocr. Beides läuft offline.
-use crate::{pdftext::PdfText, tidy, MAX_PAGES};
+use crate::{patient, pdftext::PdfText, tidy, MAX_PAGES, PAUSES};
 use bp_core::{
     db::Res,
     extract::{Analysis, PageImage, TextLine},
@@ -15,8 +15,14 @@ use windows::{
 
 const WIDTH: f64 = 1400.0;
 
+/// Der Systemtext kommt in der Sprache von Windows und hilft niemandem. Nur die Entwicklungsfassung zeigt ihn.
 fn say(what: &'static str) -> impl Fn(windows::core::Error) -> String {
-    move |e| format!("{what} ({})", e.message().trim())
+    move |e| {
+        if cfg!(debug_assertions) {
+            eprintln!("{what} {}", e.message().trim());
+        }
+        what.into()
+    }
 }
 
 fn stream(bytes: &[u8]) -> windows::core::Result<InMemoryRandomAccessStream> {
@@ -47,6 +53,7 @@ fn engine() -> Res<OcrEngine> {
 }
 
 fn ocr(img: &SoftwareBitmap, page: usize) -> Res<Vec<TextLine>> {
+    // Ein fehlendes Sprachpaket ändert sich durch Warten nicht
     let engine = engine()?;
     let run = || -> windows::core::Result<Vec<TextLine>> {
         let (w, h) = (img.PixelWidth()? as f64, img.PixelHeight()? as f64);
@@ -73,7 +80,7 @@ fn ocr(img: &SoftwareBitmap, page: usize) -> Res<Vec<TextLine>> {
         }
         Ok(out)
     };
-    run().map_err(say("Die Texterkennung ist fehlgeschlagen."))
+    patient(&PAUSES, || run().map_err(|e| e.message().trim().to_string()))
 }
 
 /// Ein Bild der Datei, richtig herum gedreht und höchstens `max` Pixel lang
@@ -104,7 +111,7 @@ pub fn pdf(bytes: &[u8]) -> Res<Analysis> {
         return Err("Das PDF ist leer oder mit einem Passwort geschützt.".into());
     }
     let text = PdfText::open(bytes);
-    let (mut pages, mut lines, mut scanned) = (vec![], vec![], false);
+    let (mut pages, mut lines, mut scanned, mut unread) = (vec![], vec![], false, String::new());
     for i in 0..count.min(MAX_PAGES) {
         let render = || -> windows::core::Result<(InMemoryRandomAccessStream, BitmapDecoder)> {
             let page = doc.GetPage(i as u32)?;
@@ -122,14 +129,16 @@ pub fn pdf(bytes: &[u8]) -> Res<Analysis> {
         let mut l = text.as_ref().map(|t| t.page(i)).unwrap_or_default();
         // Gescannte Seiten haben keinen brauchbaren Text
         if l.iter().map(|x| x.text.len()).sum::<usize>() < 20 {
-            l = ocr(&frame(&dec, 0, 8000.0).map_err(say("Die Vorschau ließ sich nicht erzeugen."))?, i)?;
+            // Scheitert eine Seite, bleibt es dabei. Weitere Versuche ließen den Menschen nur warten.
+            let img = frame(&dec, 0, 8000.0).map_err(say("Die Vorschau ließ sich nicht erzeugen."))?;
+            l = if unread.is_empty() { ocr(&img, i).unwrap_or_else(|m| { unread = m; vec![] }) } else { vec![] };
             scanned |= !l.is_empty();
         }
         lines.extend(l);
         let image = || Ok(PageImage { mime: "image/png".into(), width: dec.PixelWidth()?, height: dec.PixelHeight()?, bytes: content(&s)? });
         pages.push(image().map_err(say("Die Vorschau ließ sich nicht erzeugen."))?);
     }
-    Ok(Analysis { pages, page_count: count, lines, method: if scanned { "Texterkennung (Scan)" } else { "PDF-Text" }.into() })
+    Ok(Analysis { pages, page_count: count, lines, method: if scanned { "Texterkennung (Scan)" } else { "PDF-Text" }.into(), unread })
 }
 
 pub fn photo(bytes: &[u8]) -> Res<Analysis> {
@@ -138,12 +147,14 @@ pub fn photo(bytes: &[u8]) -> Res<Analysis> {
     let dec = stream(bytes).and_then(|s| BitmapDecoder::CreateAsync(&s)?.join()).map_err(broken)?;
     // Nur bei TIFF sind weitere Bilder auch weitere Seiten
     let count = if bytes.starts_with(b"II*") || bytes.starts_with(b"MM\0") { dec.FrameCount().map_err(broken)?.max(1) as usize } else { 1 };
-    let (mut pages, mut lines) = (vec![], vec![]);
+    let (mut pages, mut lines, mut unread) = (vec![], vec![], String::new());
     for i in 0..count.min(MAX_PAGES) {
         let img = frame(&dec, i as u32, 2400.0).map_err(broken)?;
-        lines.extend(ocr(&img, i)?);
+        if unread.is_empty() {
+            lines.extend(ocr(&img, i).unwrap_or_else(|m| { unread = m; vec![] }));
+        }
         let image = || Ok(PageImage { mime: "image/jpeg".into(), width: img.PixelWidth()? as u32, height: img.PixelHeight()? as u32, bytes: jpeg(&img)? });
         pages.push(image().map_err(say("Die Vorschau ließ sich nicht erzeugen."))?);
     }
-    Ok(Analysis { pages, page_count: count, lines, method: "Texterkennung (Foto)".into() })
+    Ok(Analysis { pages, page_count: count, lines, method: "Texterkennung (Foto)".into(), unread })
 }

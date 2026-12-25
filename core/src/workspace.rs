@@ -281,6 +281,8 @@ pub fn storno(c: &Connection, co: &Company, id: i64, date: &str) -> Res<()> {
     match e["kind"].as_str().unwrap_or("") {
         "rechnung" => Err("Diese Buchung gehört zu einer eigenen Rechnung. Storniere sie unter Rechnungen.".into()),
         "beleg" => documents::storno_document(c, co, e["document_id"].as_i64().unwrap_or(0), date).map(|_| ()),
+        // Übernommener offener Posten
+        "eroeffnung" if e["document_id"].is_number() => documents::storno_document(c, co, e["document_id"].as_i64().unwrap_or(0), date).map(|_| ()),
         "zahlung" | "bank" if e["tx_id"].is_number() => matching::reset(c, co, &matching::load(c, co, e["tx_id"].as_i64().unwrap_or(0))?, date),
         "zahlung" => documents::unsettle(c, co, id, date),
         _ if e["locked"].as_i64() == Some(1) => documents::storno_entry(c, co, id, date).map(|_| ()),
@@ -541,7 +543,7 @@ pub fn toggle_rule(c: &Connection, co: &Company, id: i64, active: bool) -> Res<(
 }
 
 pub fn static_lists() -> Value {
-    json!({ "taxes": tax::TAX_CODES, "euer": chart::EUER })
+    json!({ "taxes": tax::TAX_CODES, "euer": chart::EUER, "checks": crate::pruefstand::list() })
 }
 
 #[cfg(test)]

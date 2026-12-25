@@ -63,7 +63,7 @@ pub fn decode(bytes: &[u8]) -> String {
     }
 }
 
-fn parse_csv(text: &str, sep: char) -> Vec<Vec<String>> {
+pub(crate) fn parse_csv(text: &str, sep: char) -> Vec<Vec<String>> {
     let mut out = vec![];
     let mut line: Vec<String> = vec![];
     let mut cell = String::new();
@@ -109,14 +109,19 @@ const NAME: &[&str] = &[
 const IBANS: &[&str] = &["ibanzahlungsbeteiligter", "kontonummeriban", "ibanempfänger", "gegeniban", "iban", "kontonummer"];
 const PURPOSE: &[&str] = &["verwendungszweck", "zweck", "buchungstext", "vorgangverwendungszweck", "beschreibung"];
 
-fn find(header: &[String], names: &[&str]) -> Option<usize> {
+pub(crate) fn find(header: &[String], names: &[&str]) -> Option<usize> {
+    find_by(header, names, true)
+}
+
+/// `loose` lässt auch Überschriften gelten, die mit einem der Namen nur beginnen
+pub(crate) fn find_by(header: &[String], names: &[&str], loose: bool) -> Option<usize> {
     let fold = |s: &str| s.replace('ä', "ae").replace('ö', "oe").replace('ü', "ue").replace('ß', "ss");
     let h: Vec<String> = header.iter().map(|x| fold(&norm(x))).collect();
     let names: Vec<String> = names.iter().map(|n| fold(n)).collect();
     names
         .iter()
         .find_map(|n| h.iter().position(|x| x == n))
-        .or_else(|| names.iter().filter(|n| n.len() > 5).find_map(|n| h.iter().position(|x| x.starts_with(n))))
+        .or_else(|| names.iter().filter(|n| loose && n.len() > 5).find_map(|n| h.iter().position(|x| x.starts_with(n))))
 }
 
 pub fn detect(header: &[String]) -> Mapping {
@@ -388,10 +393,12 @@ pub fn import(c: &Connection, co: &Company, bank: i64, name: &str, bytes: &[u8],
     let mut used: HashSet<i64> = HashSet::new();
     let (mut added, mut dup) = (0, 0);
     for t in &txs {
-        let known = db::rows(c, "SELECT id, name, iban, purpose FROM transactions WHERE company_id=? AND bank_id=? AND date=? AND amount=? AND import_id<>? ORDER BY name=? DESC, id", params![co.id, bank, t.date, t.amount, imp, t.name])?;
+        let known = db::rows(c, "SELECT id, name, iban, purpose, takeover_id FROM transactions WHERE company_id=? AND bank_id=? AND date=? AND amount=? AND (import_id IS NULL OR import_id<>?) ORDER BY name=? DESC, id", params![co.id, bank, t.date, t.amount, imp, t.name])?;
         let hit = known.iter().find(|r| {
             let s = |k: &str| r[k].as_str().unwrap_or("");
-            !used.contains(&r["id"].as_i64().unwrap_or(0)) && norm(s("purpose")) == norm(&t.purpose) && same_party((s("name"), s("iban")), (&t.name, &t.iban))
+            // Aus einem anderen Programm übernommene Zahlungen tragen einen anderen Text. Dort zählen Tag und Betrag.
+            let taken = r["takeover_id"].is_number();
+            !used.contains(&r["id"].as_i64().unwrap_or(0)) && (taken || norm(s("purpose")) == norm(&t.purpose) && same_party((s("name"), s("iban")), (&t.name, &t.iban)))
         });
         if let Some(r) = hit {
             used.insert(r["id"].as_i64().unwrap_or(0));

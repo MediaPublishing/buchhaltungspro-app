@@ -4,8 +4,8 @@
 <section><h2>Installieren</h2>
 <details><summary>Auf welchen Rechnern läuft die App?</summary><p>Auf Macs mit Apple-Chip ab macOS 12 und auf 64-Bit-PCs ab Windows 10. Für Macs mit Intel-Prozessor gibt es sie noch nicht.</p></details>
 <details><summary>Warum warnt mich Windows beim ersten Start?</summary><p>Das Programm hat noch kein Herausgeber-Zertifikat. Vergleiche die Prüfsumme, bevor du es startest. Wie das geht, steht in der <a href="https://github.com/MediaPublishing/buchhaltungspro-app/blob/main/docs/ANLEITUNG.md">Anleitung</a>.</p></details>
-<details><summary>Brauche ich ein Konto oder Internet?</summary><p>Nein. Die App arbeitet ohne Konto und ohne Internet. Ins Netz geht sie nur, wenn du eine Rückmeldung abschickst oder Fehlerberichte eingeschaltet hast.</p></details>
-<details><summary>Wie bekomme ich eine neue Version?</summary><p>Die App aktualisiert sich noch nicht selbst. Neue Versionen lädst du hier: <a href="/download/mac">für Mac</a> oder <a href="/download/windows">für Windows</a>. Sichere vorher deine Daten.</p></details>
+<details><summary>Brauche ich ein Konto oder Internet?</summary><p>Nein. Die App arbeitet ohne Konto und ohne Internet. Ins Netz geht sie nur, wenn du eine Rückmeldung abschickst, Fehlerberichte eingeschaltet hast oder nach neuen Versionen suchen lässt. Ob sie das einmal am Tag von selbst tun darf, fragt sie dich beim ersten Start.</p></details>
+<details><summary>Wie bekomme ich eine neue Version?</summary><p>Ab Version 0.2.0 fragt dich die App beim ersten Start, ob sie einmal am Tag danach suchen darf. Sagst du Nein, suchst du in den Einstellungen selbst. Eingespielt wird nur, was du bestätigst. Vorher sichert sie deine Buchhaltung. Noch ist die Auslieferung über die App nicht eingerichtet. Bis dahin findet die Suche nichts und meldet, dass GitHub nicht wie erwartet antwortet. Neue Versionen lädst du so lange hier. Nutzt du noch 0.1.0, sichere deine Daten und lade die neue Version einmal von Hand: <a href="/download/mac">für Mac</a> oder <a href="/download/windows">für Windows</a>.</p></details>
 </section>
 <section><h2>Daten und Sicherheit</h2>
 <details><summary>Wo liegen meine Daten?</summary><p>In einer Datei auf deinem Rechner. Den genauen Ordner für Mac und Windows nennt die <a href="https://github.com/MediaPublishing/buchhaltungspro-app/blob/main/docs/ANLEITUNG.md">Anleitung</a>.</p></details>
@@ -16,14 +16,15 @@
 <section><h2>Arbeiten mit der App</h2>
 <details><summary>Kann ich erst einmal üben?</summary><p>Ja. Beim ersten Start kannst du eine erfundene Demo-Firma wählen. Darin kannst du nichts kaputtmachen.</p></details>
 <details><summary>Welche Dateien kann ich einlesen?</summary><p>Belege als PDF, Foto oder E-Rechnung und Kontoauszüge als CAMT.053 oder CSV. Für HEIC-Fotos vom iPhone braucht Windows die HEIF-Bilderweiterungen aus dem Microsoft Store.</p></details>
+<details><summary>Wo finde ich Hilfe in der App?</summary><p>Zu jedem Bildschirm gibt es eine kurze Hilfe, dazu häufige Fragen mit Suche. Beides geht ohne Internet.</p></details>
 <details><summary>Was mache ich, wenn das vorgeschlagene Konto falsch ist?</summary><p>Wähle ein anderes. Die App merkt es sich für diesen Lieferanten.</p></details>
 <details><summary>Kann ich eine Buchung ändern?</summary><p>Direkt nach dem Buchen kannst du sie zurücknehmen. Ist der Monat festgeschrieben, geht nur noch ein Storno.</p></details>
-<details><summary>Kann ich aus einem anderen Programm umsteigen?</summary><p>Einen geführten Umstieg gibt es noch nicht. Kontoauszüge und Belege kannst du einlesen.</p></details>
+<details><summary>Kann ich aus einem anderen Programm umsteigen?</summary><p>Ja. Kontakte, offene Posten, Buchungen und Anfangsbestände liest die App aus CSV, Excel oder einer Datei im DATEV-Format, auch als ZIP. Du siehst vorher eine Vorschau mit allen Fehlern und kannst die Übernahme rückgängig machen, solange nichts davon festgeschrieben ist. Die Spalten aus Lexware Office und sevDesk kennt die App. Mit echten Exporten daraus ist das noch nicht getestet, prüfe deshalb Summen und offene Posten.</p></details>
 </section>
 <section><h2>Steuer und Kanzlei</h2>
 <details><summary>Schickt die App meine Umsatzsteuer-Voranmeldung ab?</summary><p>Nein. Du siehst die Werte je Kennzahl und überträgst sie selbst in ELSTER.</p></details>
-<details><summary>Kann meine Kanzlei mit dem Export arbeiten?</summary><p>Du bekommst eine Buchungsdatei im DATEV-Format. Offiziell geprüft ist sie nicht. Lass den ersten Export deshalb von der Kanzlei testen.</p></details>
-<details><summary>Sind E-Rechnung und SEPA-Datei geprüft?</summary><p>Nicht mit den offiziellen Prüfprogrammen. Auch Kontonummern und Kennzahlen für 2027 sind noch nicht amtlich abgeglichen.</p></details>
+<details><summary>Kann meine Kanzlei mit dem Export arbeiten?</summary><p>Du bekommst eine Buchungsdatei im DATEV-Format. Wir haben sie mit der Beschreibung und der Musterdatei von DATEV verglichen, in einer Kanzlei wurde sie noch nicht importiert. Lass den ersten Export deshalb von deiner Kanzlei testen.</p></details>
+<details><summary>Sind E-Rechnung und SEPA-Datei geprüft?</summary><p>Beispielrechnungen haben wir mit dem Prüfprogramm der KoSIT geprüft (Version 1.6.3, XRechnung 3.0.2). Beispiele der SEPA-Datei haben wir gegen das Schema der Deutschen Kreditwirtschaft für die Fassungen 3.7 und 3.8 geprüft, bei einer Bank noch nicht. Kontonummern und Kennzahlen für 2027 sind noch nicht amtlich abgeglichen.</p></details>
 <details><summary>Ist die App GoBD-zertifiziert?</summary><p>Nein. Sie ersetzt auch keine Steuerberatung.</p></details>
 </section>
 <section><h2>Mitmachen</h2>

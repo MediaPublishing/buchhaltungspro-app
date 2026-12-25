@@ -339,7 +339,7 @@ pub fn seed(c: &Connection, rec: &dyn Recognizer, chart: &str) -> Res<i64> {
     for r in INBOX {
         import_rec(c, &co, rec, r)?;
     }
-    // Ein Foto zeigt die Texterkennung. Fehlt sie auf einem System, bleibt der Beleg einfach weg.
+    // Ein Foto zeigt die Texterkennung. Klappt sie gerade nicht, liegt es ungelesen im Eingang. Fehlt sie auf einem System ganz, bleibt der Beleg weg.
     if let Ok(an) = rec.analyze(PHOTO_MEAL, "image/jpeg") {
         documents::import(c, &co, "Foto Gasthaus.jpg", "image/jpeg", PHOTO_MEAL, &an, Some("eingang"))?;
     }

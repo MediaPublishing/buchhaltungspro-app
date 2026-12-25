@@ -1,9 +1,9 @@
-import { Banknote, BookOpenText, Building2, CalendarCheck, ChartNoAxesColumn, Check, ChevronsUpDown, Coins, FileDown, Files, History, House, Inbox as InboxIcon, ListChecks, Plus, ReceiptText, Search, Settings as Gear, TrendingDown, TrendingUp, Upload, Users, X, MessageSquareText } from 'lucide-react'
+import { Banknote, BookOpenText, Building2, CalendarCheck, ChartNoAxesColumn, Check, ChevronsUpDown, Coins, Download, FileDown, Files, History, House, Inbox as InboxIcon, ListChecks, Plus, ReceiptText, Search, Settings as Gear, TrendingDown, TrendingUp, Upload, Users, X, CircleHelp, MessageSquareText } from 'lucide-react'
 import { StrictMode, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { AppContext, errText, isTyping, useApp, useKeys, type Account, type Ask, type Ctx, type Tax, type ToastOpts } from './app'
 import { date, eur, plural, today, type Period } from './fmt'
-import { call, companyId, DEVICE, init, keyLabel, mod, reveal, setCompanyId, SHOW_FILE, start, toB64, viewReady, type Json } from './host'
+import { call, companyId, DEVICE, init, keyLabel, mod, reveal, setCompanyId, SHOW_FILE, start, toB64, viewReady, type Found, type Json } from './host'
 import './styles.css'
 import { Button, DateInput, Field, giveBack, IconButton, Logo, Modal } from './ui'
 import { Bank, ImportDialog, Tasks } from './views/Bank'
@@ -22,12 +22,15 @@ import { Export, Reports } from './views/Reports'
 import { Settings, Shortcuts } from './views/Settings'
 import { checkCrash, Guard, openReport, ReportDialog, seenView, watchFaults } from './report'
 import { Start } from './views/Start'
+import { HelpDialog, openHelp, searchFaq } from './help'
+import { Umstieg } from './views/Umstieg'
+import { checkDaily, UpdateAsk, UpdateDialog } from './update'
 import { VaultNote } from './views/Vault'
 
-const VIEWS: Record<string, () => React.ReactNode> = { home: Home, inbox: Inbox, tasks: Tasks, bank: Bank, docs: Documents, doc: DocumentPage, invoices: Invoices, invoice: InvoicePage, contacts: Contacts, journal: Journal, reports: Reports, export: Export, assets: Assets, audit: Audit, settings: Settings, cash: Cash, closing: Closing, pay: Pay, plan: Plan, recurring: Recurring }
+const VIEWS: Record<string, () => React.ReactNode> = { home: Home, inbox: Inbox, tasks: Tasks, bank: Bank, docs: Documents, doc: DocumentPage, invoices: Invoices, invoice: InvoicePage, contacts: Contacts, journal: Journal, reports: Reports, export: Export, assets: Assets, audit: Audit, settings: Settings, cash: Cash, closing: Closing, pay: Pay, plan: Plan, recurring: Recurring, umstieg: Umstieg }
 const NAV: [string, string, typeof House][] = [['home', 'Übersicht', House], ['inbox', 'Belegeingang', InboxIcon], ['tasks', 'Aufgaben', ListChecks], ['bank', 'Bank', Banknote], ['docs', 'Belege', Files], ['invoices', 'Rechnungen', ReceiptText], ['contacts', 'Kontakte', Users], ['journal', 'Buchungen', BookOpenText], ['reports', 'Auswertungen', ChartNoAxesColumn]]
 const NAV2: [string, string, typeof House][] = [['cash', 'Kasse', Coins], ['plan', 'Planung', TrendingUp], ['closing', 'Monatsabschluss', CalendarCheck], ['export', 'Export', FileDown], ['assets', 'Anlagen', TrendingDown], ['audit', 'Protokoll', History], ['settings', 'Einstellungen', Gear]]
-const PARENT: Record<string, string> = { doc: 'docs', invoice: 'invoices', recurring: 'invoices', pay: 'bank' }
+const PARENT: Record<string, string> = { doc: 'docs', invoice: 'invoices', recurring: 'invoices', pay: 'bank', umstieg: 'settings' }
 
 function CompanyMenu() {
   const { company, companies, switchCompany, newCompany } = useApp()
@@ -58,7 +61,7 @@ function CompanyMenu() {
   )
 }
 
-const KIND: Record<string, string> = { beleg: 'Beleg', zahlung: 'Zahlung', kontakt: 'Kontakt', rechnung: 'Rechnung', konto: 'Konto', buchung: 'Buchung', aktion: 'Aktion', bereich: 'Gehe zu' }
+const KIND: Record<string, string> = { beleg: 'Beleg', zahlung: 'Zahlung', kontakt: 'Kontakt', rechnung: 'Rechnung', konto: 'Konto', buchung: 'Buchung', aktion: 'Aktion', bereich: 'Gehe zu', hilfe: 'Hilfe' }
 
 function Palette({ onClose, help }: { onClose: () => void; help: () => void }) {
   const { go, openImport, newCompany, setPeriod } = useApp()
@@ -75,6 +78,7 @@ function Palette({ onClose, help }: { onClose: () => void; help: () => void }) {
     { title: 'Lieferantenrechnungen bezahlen', run: () => go('pay') }, { title: 'Wiederkehrende Rechnung anlegen', run: () => go('recurring', { new: true }) }, { title: 'Kasse zählen', run: () => go('cash', { count: true }) }, { title: 'Sicherung einrichten oder prüfen', run: () => go('settings', { tab: 'daten' }) },
     { title: 'Neuer Kontakt', run: () => go('contacts', { new: true }) }, { title: 'Buchung von Hand', run: () => go('journal', { manual: true }) }, { title: 'Zeitraum festschreiben', run: () => go('journal', { lock: true }) },
     ...([['euer', 'EÜR'], ['bwa', 'BWA'], ['susa', 'Summen- und Saldenliste'], ['ustva', 'Umsatzsteuer-Voranmeldung'], ['op', 'Offene Posten'], ['zm', 'Zusammenfassende Meldung']] as const).map(([id, l]) => ({ title: l, run: () => go('reports', { id }) })),
+    { title: 'Umstieg: Daten aus einem anderen Programm übernehmen', run: () => go('umstieg') }, { title: 'Hilfe und häufige Fragen', run: () => openHelp() },
     { title: 'Neue Firma', run: newCompany }, { title: 'Tastaturkürzel anzeigen', run: help }, { title: 'Fehler melden', run: () => openReport('fehler') }, { title: 'Idee vorschlagen', run: () => openReport('idee') },
   ], [go, openImport, newCompany, help])
   useEffect(() => {
@@ -83,7 +87,8 @@ function Palette({ onClose, help }: { onClose: () => void; help: () => void }) {
     return () => { live = false; clearTimeout(t) }
   }, [q])
   const found = actions.filter((a) => q.trim() && a.title.toLowerCase().includes(q.trim().toLowerCase())).slice(0, 4)
-  const rows: Json[] = q.trim() ? [...found.map((a) => ({ kind: 'aktion', ...a })), ...hits] : actions.map((a) => ({ kind: 'aktion', ...a }))
+  const faq = q.trim().length > 2 ? searchFaq(q).slice(0, 3).map((f) => ({ kind: 'hilfe', id: f.id, title: f.frage, run: () => openHelp(f.id) })) : []
+  const rows: Json[] = q.trim() ? [...found.map((a) => ({ kind: 'aktion', ...a })), ...hits, ...faq] : actions.map((a) => ({ kind: 'aktion', ...a }))
   useEffect(() => setI(0), [q, hits])
   useEffect(() => { ul.current?.children[i]?.scrollIntoView({ block: 'nearest' }) }, [i])
   const openHit = (h?: Json) => {
@@ -177,7 +182,10 @@ function Shell({ boot, first }: { boot: Boot; first: { id: number; accounts: Acc
   const [toasts, setToasts] = useState<Toast[]>([])
   const [question, setQuestion] = useState<{ a: Ask; done: (r: false | string) => void } | null>(null)
   const [importing, setImporting] = useState<{ file?: File } | null>(null)
-  const [overlay, setOverlay] = useState<'palette' | 'help' | 'wizard' | ''>(start.view.includes('dialog=palette') ? 'palette' : start.view.includes('dialog=wizard') ? 'wizard' : start.view.includes('dialog=help') ? 'help' : '')
+  const [overlay, setOverlay] = useState<'palette' | 'help' | 'guide' | 'wizard' | 'update' | ''>(start.view.includes('dialog=palette') ? 'palette' : start.view.includes('dialog=wizard') ? 'wizard' : start.view.includes('dialog=help') ? 'help' : start.view.includes('dialog=guide') ? 'guide' : '')
+  const [topic, setTopic] = useState<string | undefined>()
+  const [found, setFound] = useState<Found | null>(null)
+  const [updated, setUpdated] = useState(false)
   const [reading, setReading] = useState<{ n: number; of: number; name: string } | null>(null)
   const [drag, setDrag] = useState(false)
   const seq = useRef(0)
@@ -196,13 +204,25 @@ function Shell({ boot, first }: { boot: Boot; first: { id: number; accounts: Acc
     if (el?.closest('main')) el.blur()
     setView(([, , n]) => [v, p, n + 1]); setOverlay('')
   }, [])
-  const refresh = useCallback(async () => {
+  const saving = useRef<Promise<void>>(Promise.resolve())
+  const refresh = useCallback(async (): Promise<Boot> => {
+    // Sonst käme ein Wert zurück, der gerade überschrieben wird
+    const before = saving.current
+    await before
     const [b, a, c, v] = await Promise.all([call<Boot>('bootstrap'), call<Account[]>('accounts'), call('counts'), call('vault.status')])
+    if (saving.current !== before) return refresh()
     setCompanies(b.companies); setSettings(b.settings); setAccounts(a); setCounts(c); setVault(v)
     return b
   }, [])
   const bump = useCallback(() => { setTick((t) => t + 1); refresh().catch((e) => toast(errText(e), { error: true })) }, [refresh, toast])
-  const setSetting = useCallback(async (k: string, v: string) => { setSettings((s) => ({ ...s, [k]: v })); await call('setting.set', { key: k, value: v }) }, [])
+  // Erst gespeichert, dann angezeigt. Scheitert das Speichern, erfährt es der Aufrufer.
+  const store = useCallback((k: string, v: string) => {
+    // Nacheinander speichern, damit sich schnelles Umschalten nicht überholt
+    const done = saving.current.then(() => call('setting.set', { key: k, value: v })).then(() => setSettings((s) => ({ ...s, [k]: v })))
+    saving.current = done.catch(() => undefined)
+    return done
+  }, [])
+  const setSetting = useCallback((k: string, v: string) => store(k, v).catch((e) => toast(`Die Einstellung ließ sich nicht speichern und bleibt, wie sie war. ${errText(e)}`, { error: true })), [store, toast])
   const switchCompany = useCallback(async (id: number) => {
     const before = companyId()
     setCompanyId(id)
@@ -220,14 +240,14 @@ function Shell({ boot, first }: { boot: Boot; first: { id: number; accounts: Acc
     const bills = await Promise.all(files.map(isInvoice))
     const stmt = files.find((f, i) => /\.(csv|xml|camt|txt)$/i.test(f.name) && !bills[i])
     const docs = files.filter((f, i) => bills[i] || !/\.(csv|xml|camt|txt)$/i.test(f.name))
-    let firstId = 0, added = 0, dup = 0, dupId = 0
+    let firstId = 0, added = 0, dup = 0, dupId = 0, unread = 0
     // Alle Dateien gehören zu der Firma, in der sie abgelegt wurden
     const target = companyId()
     for (const [i, f] of docs.entries()) {
       setReading({ n: i + 1, of: docs.length, name: f.name })
       try {
         const r = await call('doc.import', { company: target, name: f.name, b64: await toB64(f) })
-        if (r.duplicate) { dup++; dupId = r.id } else { added++; firstId ||= r.id }
+        if (r.duplicate) { dup++; dupId = r.id } else { added++; firstId ||= r.id; if (r.unread) unread++ }
       } catch (e) { toast(errText(e), { error: true }) }
     }
     setReading(null)
@@ -238,7 +258,8 @@ function Shell({ boot, first }: { boot: Boot; first: { id: number; accounts: Acc
     if (docs.length && (added || dup)) {
       bump()
       if (added) {
-        toast(`${plural(added, 'Beleg gelesen', 'Belege gelesen')}.${dup ? ` ${dup} ${dup === 1 ? 'war' : 'waren'} schon da.` : ''}`)
+        if (unread) toast(`${plural(unread, 'Beleg ist', 'Belege sind')} gespeichert, aber nicht ganz gelesen. Im Belegeingang startest du das Lesen noch einmal.`, { error: true })
+        if (added > unread || dup) toast(`${added > unread ? `${plural(added - unread, 'Beleg gelesen', 'Belege gelesen')}.` : ''}${dup ? ` ${dup} ${dup === 1 ? 'war' : 'waren'} schon da.` : ''}`)
         go('inbox', { id: firstId })
       } else toast(dup === 1 ? 'Diesen Beleg gibt es schon.' : 'Diese Belege gibt es schon.', { action: { label: 'Öffnen', run: () => go('doc', { id: dupId }) } })
     }
@@ -255,6 +276,12 @@ function Shell({ boot, first }: { boot: Boot; first: { id: number; accounts: Acc
 
   useEffect(() => { checkCrash((f) => toast('Beim letzten Mal ist ein Programmfehler passiert. Magst du ihn melden?', { action: { label: 'Melden', run: () => openReport('absturz', f) } })) }, [toast])
 
+  // Neue Version: von selbst nur ein Knopf in der Leiste, nach eigener Suche gleich das Fenster
+  useEffect(() => { const h = (e: Event) => { const d = (e as CustomEvent).detail; setFound(d.found); setUpdated(false); if (d.open) setOverlay('update') }; window.addEventListener('bp-update', h); const stop = checkDaily(); return () => { window.removeEventListener('bp-update', h); stop() } }, [])
+
+  // Hilfe aus jedem Bildschirm, aus der Suche mit einer bestimmten Frage
+  useEffect(() => { const h = (e: Event) => { setTopic((e as CustomEvent).detail?.faq); setOverlay('guide') }; window.addEventListener('bp-help', h); return () => window.removeEventListener('bp-help', h) }, [])
+
   // Belege, die schon beim Einrichten gewählt wurden
   const early = useRef(first.files)
   useEffect(() => { const l = early.current; early.current = undefined; if (l?.length) upload(l) }, [upload])
@@ -266,7 +293,7 @@ function Shell({ boot, first }: { boot: Boot; first: { id: number; accounts: Acc
     const enter = (e: DragEvent) => { if (has(e)) { e.preventDefault(); depth++; setDrag(true) } }
     const over = (e: DragEvent) => { if (has(e)) { e.preventDefault(); e.dataTransfer!.dropEffect = 'copy' } }
     const leave = (e: DragEvent) => { if (has(e) && --depth <= 0) { depth = 0; setDrag(false) } }
-    const drop = (e: DragEvent) => { e.preventDefault(); depth = 0; setDrag(false); const f = [...(e.dataTransfer?.files ?? [])]; if (f.length) upload(f) }
+    const drop = (e: DragEvent) => { e.preventDefault(); depth = 0; setDrag(false); const f = [...(e.dataTransfer?.files ?? [])]; if (!f.length) return; if (viewRef.current === 'umstieg') window.dispatchEvent(new CustomEvent('bp-umstieg', { detail: f })); else upload(f) }
     window.addEventListener('dragenter', enter); window.addEventListener('dragover', over); window.addEventListener('dragleave', leave); window.addEventListener('drop', drop)
     return () => { window.removeEventListener('dragenter', enter); window.removeEventListener('dragover', over); window.removeEventListener('dragleave', leave); window.removeEventListener('drop', drop) }
   }, [upload])
@@ -281,7 +308,8 @@ function Shell({ boot, first }: { boot: Boot; first: { id: number; accounts: Acc
 
   const picker = useRef<HTMLInputElement>(null)
   useKeys((e) => {
-    if (mod(e) && !e.altKey && !(e.metaKey && e.ctrlKey)) {
+    if (e.key === 'F1') { e.preventDefault(); openHelp() }
+    else if (mod(e) && !e.altKey && !(e.metaKey && e.ctrlKey)) {
       const k = e.key.toLowerCase()
       if (k === 'k' || k === 'f') { e.preventDefault(); setOverlay('palette') }
       else if (/^[1-9]$/.test(k)) { e.preventDefault(); go(NAV[+k - 1][0]) }
@@ -310,7 +338,7 @@ function Shell({ boot, first }: { boot: Boot; first: { id: number; accounts: Acc
     runTest()
   }, [toast])
 
-  const ctx: Ctx = { company, companies, settings, setSetting, accounts, taxes: boot.lists.taxes as Tax[], counts, vault, period, setPeriod, view, params, go, bump, tick, toast, ask, switchCompany, upload, openImport, newCompany }
+  const ctx: Ctx = { company, companies, settings, setSetting, accounts, taxes: boot.lists.taxes as Tax[], checks: boot.lists.checks, counts, vault, period, setPeriod, view, params, go, bump, tick, toast, ask, switchCompany, upload, openImport, newCompany }
   const View = VIEWS[view] ?? Home
   const item = ([id, label, Icon]: (typeof NAV)[number], n?: number) => {
     const c = id === 'inbox' ? counts.documents : id === 'tasks' ? counts.transactions : 0
@@ -328,8 +356,9 @@ function Shell({ boot, first }: { boot: Boot; first: { id: number; accounts: Acc
           <i className="grow" />
           {company.is_demo === 1 ? <DemoNote /> : <NextStep />}
           <VaultNote />
-          <div className="foot-row"><button type="button" className="help" onClick={() => openReport()}><MessageSquareText size={15} /><span>Rückmeldung</span></button>
-            <button type="button" className="help" aria-label="Tastaturkürzel" title="Tastaturkürzel" onClick={() => setOverlay('help')}><kbd>?</kbd></button></div>
+          <div className="foot-row">{found && !updated && <button type="button" className="help new-version" onClick={() => setOverlay('update')}><Download size={15} /><span>Version {found.version} ist da</span></button>}
+            <button type="button" className="help" onClick={() => openReport()}><MessageSquareText size={15} /><span>Rückmeldung</span></button>
+            <button type="button" className="help" onClick={() => openHelp()}><CircleHelp size={15} /><span>Hilfe</span></button></div>
         </aside>
         <main key={`${cid}/${nav}`} tabIndex={-1}><View /></main>
         <p id="zeile" hidden>Eingabetaste öffnet den Eintrag</p>
@@ -338,9 +367,12 @@ function Shell({ boot, first }: { boot: Boot; first: { id: number; accounts: Acc
       {importing && <ImportDialog file={importing.file} onClose={() => setImporting(null)} />}
       {overlay === 'palette' && <Palette onClose={() => setOverlay('')} help={() => setOverlay('help')} />}
       {overlay === 'help' && <Modal size="big" title="Tastaturkürzel" onClose={() => setOverlay('')}><Shortcuts /></Modal>}
+      {overlay === 'guide' && <HelpDialog key={topic} view={view} faq={topic} shortcuts={() => setOverlay('help')} onClose={() => setOverlay('')} />}
+      {overlay === 'update' && found && <UpdateDialog found={found} onClose={() => setOverlay('')} onDone={() => setUpdated(true)} />}
       {overlay === 'wizard' && <Start onClose={() => setOverlay('')} onDone={async (id, files, demo) => { await switchCompany(id); if (demo) go('inbox'); if (files.length) upload(files) }} />}
+      <UpdateAsk store={store} />
       {question && <AskDialog key={question.a.title} a={question.a} done={question.done} />}
-      {drag && <div className="drop-over"><div><Upload size={40} /><h2>Hier loslassen</h2><p>PDF, Fotos und E-Rechnungen landen im Belegeingang, CSV und CAMT.053 beim Bankimport.</p></div></div>}
+      {drag && <div className="drop-over"><div><Upload size={40} /><h2>Hier loslassen</h2><p>{view === 'umstieg' ? 'Ich erkenne, was darin steckt, und zeige dir alles zur Prüfung.' : 'PDF, Fotos und E-Rechnungen landen im Belegeingang, CSV und CAMT.053 beim Bankimport.'}</p></div></div>}
       <div className="toasts" role="status" aria-live="polite">
         {reading && <Reading key={reading.n} {...reading} />}
         {toasts.map((t) => <div key={t.id} role={t.error ? 'alert' : undefined} className={`toast ${t.error ? 'error' : ''}`}><span>{t.text}</span>{t.action && <button type="button" className="link" onClick={() => { setToasts((l) => l.filter((x) => x.id !== t.id)); t.action!.run() }}>{t.action.label}{t.action.label === 'Rückgängig' && <kbd>{keyLabel('⌘Z')}</kbd>}</button>}<IconButton label="Hinweis schließen" onClick={() => setToasts((l) => l.filter((x) => x.id !== t.id))}><X size={14} /></IconButton></div>)}

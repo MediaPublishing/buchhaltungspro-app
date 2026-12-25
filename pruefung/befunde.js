@@ -25,7 +25,8 @@ await step('Eingabetaste in der Liste', async () => {
 })
 
 await step('Schneller Belegwechsel', async () => {
-  const [a, b] = queue(); a.click(); await sleep(400)
+  const [a, b] = queue(); a.click()
+  await wait(() => $('.queue .on')?.dataset.id === a.dataset.id && !$('main .loading') && field('Lieferant', $('.doc-form')), 'erster Beleg offen')
   await type(field('Lieferant', $('.doc-form')), 'Schnell GmbH'); document.activeElement.blur(); b.click(); await sleep(1200)
   const d = await api('doc.get', { company: co, id: +b.dataset.id })
   check(!$('main .loading') && field('Lieferant', $('.doc-form'))?.value === d.partner, 'Die Ansicht zeigt den neuen Beleg und bleibt nicht hängen')

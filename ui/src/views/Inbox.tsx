@@ -114,7 +114,7 @@ export function Inbox() {
             {list.map((d) => (
               <button key={d.id} type="button" data-id={d.id} role="option" aria-selected={d.id === sel} tabIndex={d.id === sel ? 0 : -1} className={d.id === sel ? 'on' : ''} onClick={() => setSel(d.id)}>
                 <span className="top"><b>{d.partner || 'Unbekannt'}</b><span className="num">{eur(d.gross)}</span></span>
-                <span className="bot"><span>{date(d.doc_date) || 'ohne Datum'}</span>{d.safe ? <Tag tone="green">sicher</Tag> : <Tag tone="amber"><CircleAlert size={11} />prüfen</Tag>}</span>
+                <span className="bot"><span>{d.unread ? '' : date(d.doc_date) || 'ohne Datum'}</span>{d.unread ? <Tag tone="amber"><CircleAlert size={11} />nicht gelesen</Tag> : d.safe ? <Tag tone="green">sicher</Tag> : <Tag tone="amber"><CircleAlert size={11} />prüfen</Tag>}</span>
               </button>
             ))}
             <p className="keys-hint" aria-hidden><span><kbd>↑</kbd><kbd>↓</kbd> wechseln</span> <span><kbd>{keyLabel('↩')}</kbd> Felder</span> <span><kbd>A</kbd> Konto</span> <span><kbd>{keyLabel('⌘↩')}</kbd> buchen</span></p>

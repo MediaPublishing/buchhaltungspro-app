@@ -20,6 +20,34 @@ pub fn warm_up() {
     let _ = SystemRecognizer.analyze(include_bytes!("aufwaermen.tiff"), "image/tiff");
 }
 
+/// Pausen zwischen den Versuchen. Vor dem ersten Lesen richtet macOS sein Lesemodell für dieses Programm ein und bricht dabei manchmal ab.
+/// Gemessen am 25.12.2026: Manchmal scheitert danach im selben Programm jeder weitere Versuch, auch nach 45 Sekunden, siehe docs/ENTWICKLUNG.md.
+/// Deshalb kommt der Beleg ungelesen in den Eingang, statt noch länger zu warten.
+const PAUSES: [u64; 5] = [250, 500, 1000, 2000, 4000];
+
+/// Liest mit wachsenden Pausen mehrmals. Den Systemtext des Fehlers sieht nur die Entwicklungsfassung, er ist oft englisch.
+#[cfg(any(target_os = "macos", target_os = "windows", test))]
+fn patient<T>(pauses: &[u64], mut read: impl FnMut() -> Result<T, String>) -> Res<T> {
+    let start = std::time::Instant::now();
+    for n in 0..=pauses.len() {
+        match if out_of_order() { Err("absichtlicher Ausfall".into()) } else { read() } {
+            Ok(v) => return Ok(v),
+            Err(m) if cfg!(debug_assertions) => eprintln!("Texterkennung, Versuch {} nach {:.1} s: {m}", n + 1, start.elapsed().as_secs_f32()),
+            Err(_) => {}
+        }
+        if let Some(ms) = pauses.get(n) {
+            std::thread::sleep(std::time::Duration::from_millis(*ms));
+        }
+    }
+    Err("Die Texterkennung hat auch nach mehreren Versuchen nicht geklappt.".into())
+}
+
+/// Nur für Prüfungen der Entwicklungsfassung: Solange die genannte Datei fehlt, scheitert jedes Lesen.
+#[cfg(any(target_os = "macos", target_os = "windows", test))]
+fn out_of_order() -> bool {
+    cfg!(debug_assertions) && std::env::var_os("BP_PRUEF_TEXTERKENNUNG").is_some_and(|p| !std::path::Path::new(&p).exists())
+}
+
 /// Windows trennt Satzzeichen als eigene Wörter ab und liest Bindestriche als lange Striche: „9 , 02“, „Bon—Nr .“
 #[cfg(any(target_os = "windows", test))]
 fn tidy(line: &str) -> String {
@@ -41,6 +69,20 @@ fn tidy(line: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn versucht_es_mehrmals_und_gibt_dann_auf() {
+        let mut n = 0;
+        let r = super::patient(&[1, 1, 1], || { n += 1; if n < 4 { Err("CRImageReaderError error 1".into()) } else { Ok(n) } });
+        assert_eq!(r, Ok(4));
+        let mut n = 0;
+        let r: Result<(), String> = super::patient(&[1, 1, 1], || { n += 1; Err("CRImageReaderError error 1".into()) });
+        assert_eq!(n, 4);
+        let m = r.unwrap_err();
+        assert!(m.contains("Texterkennung") && !m.contains("error"), "{m}");
+        // Kurz anfangen, dann länger warten, zusammen unter zehn Sekunden
+        assert!(super::PAUSES.windows(2).all(|p| p[0] < p[1]) && super::PAUSES.iter().sum::<u64>() < 10_000);
+    }
+
     #[test]
     fn satzzeichen_ruecken_wieder_zusammen() {
         for (raw, want) in [("Netto 9 , 02", "Netto 9,02"), ("Bon—Nr .", "Bon-Nr."), ("Musterweg 3, 12345 Ort", "Musterweg 3, 12345 Ort"), ("12.11. — 14.11.", "12.11. — 14.11."), ("Tisch 7 , 3 Personen", "Tisch 7, 3 Personen")] {
@@ -119,6 +161,11 @@ mod mac {
     }
 
     fn ocr(img: &CGImage, page: usize) -> Res<Vec<TextLine>> {
+        patient(&PAUSES, || read(img, page))
+    }
+
+    /// Ein Versuch mit eigener Anfrage. Eine abgebrochene Anfrage scheitert beim zweiten Mal gern wieder.
+    fn read(img: &CGImage, page: usize) -> Res<Vec<TextLine>> {
         let req = VNRecognizeTextRequest::new();
         req.setRecognitionLevel(VNRequestTextRecognitionLevel::Accurate);
         req.setRecognitionLanguages(&NSArray::from_retained_slice(&[NSString::from_str("de-DE"), NSString::from_str("en-US")]));
@@ -127,7 +174,7 @@ mod mac {
         // SAFETY: Bild und leere Optionen sind gültig.
         let handler = unsafe { VNImageRequestHandler::initWithCGImage_options(VNImageRequestHandler::alloc(), img, &NSDictionary::new()) };
         let list: Retained<NSArray<VNRequest>> = NSArray::from_slice(&[&**req]);
-        handler.performRequests_error(&list).map_err(|e| format!("Die Texterkennung ist fehlgeschlagen: {}", e.localizedDescription()))?;
+        handler.performRequests_error(&list).map_err(|e| e.localizedDescription().to_string())?;
         let mut out = vec![];
         for o in req.results().iter().flat_map(|r| r.iter()) {
             if let Some(t) = o.topCandidates(1).firstObject() {
@@ -171,25 +218,26 @@ mod mac {
         if count == 0 || unsafe { doc.isLocked() } {
             return Err("Das PDF ist leer oder mit einem Passwort geschützt.".into());
         }
-        let (mut pages, mut lines, mut scanned) = (vec![], vec![], false);
+        let (mut pages, mut lines, mut scanned, mut unread) = (vec![], vec![], false, String::new());
         for i in 0..count.min(MAX_PAGES) {
             let page = unsafe { doc.pageAtIndex(i) }.ok_or("Eine PDF-Seite fehlt.")?;
             let (img, width, height) = render(&page)?;
             let mut l = if unsafe { page.rotation() } == 0 { page_lines(&page, i) } else { vec![] };
             // Gescannte Seiten haben keinen brauchbaren Text
             if l.iter().map(|x| x.text.len()).sum::<usize>() < 20 {
-                l = ocr(&img, i)?;
+                // Scheitert eine Seite, bleibt es dabei. Weitere Versuche ließen den Menschen nur warten.
+                l = if unread.is_empty() { ocr(&img, i).unwrap_or_else(|m| { unread = m; vec![] }) } else { vec![] };
                 scanned |= !l.is_empty();
             }
             lines.extend(l);
             pages.push(PageImage { mime: "image/png".into(), width, height, bytes: encode(&img, false)? });
         }
-        Ok(Analysis { pages, page_count: count, lines, method: if scanned { "Texterkennung (Scan)" } else { "PDF-Text" }.into() })
+        Ok(Analysis { pages, page_count: count, lines, method: if scanned { "Texterkennung (Scan)" } else { "PDF-Text" }.into(), unread })
     }
 
     pub fn photo(bytes: &[u8]) -> Res<Analysis> {
         let data = CFData::from_bytes(bytes);
-        let (mut pages, mut lines) = (vec![], vec![]);
+        let (mut pages, mut lines, mut unread) = (vec![], vec![], String::new());
         // SAFETY: Optionen enthalten die von ImageIO erwarteten Typen.
         let (images, count) = unsafe {
             let src = CGImageSource::with_data(&data, None).ok_or("Das Bild ließ sich nicht öffnen.")?;
@@ -208,9 +256,11 @@ mod mac {
         }
         for (i, img) in images.iter().enumerate() {
             let (width, height) = (CGImage::width(Some(img)) as u32, CGImage::height(Some(img)) as u32);
-            lines.extend(ocr(img, i)?);
+            if unread.is_empty() {
+                lines.extend(ocr(img, i).unwrap_or_else(|m| { unread = m; vec![] }));
+            }
             pages.push(PageImage { mime: "image/jpeg".into(), width, height, bytes: encode(img, true)? });
         }
-        Ok(Analysis { pages, page_count: count, lines, method: "Texterkennung (Foto)".into() })
+        Ok(Analysis { pages, page_count: count, lines, method: "Texterkennung (Foto)".into(), unread })
     }
 }

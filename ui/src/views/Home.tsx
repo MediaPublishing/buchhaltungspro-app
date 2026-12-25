@@ -79,10 +79,11 @@ export function useSteps() {
 }
 
 function Setup({ steps, next, done }: NonNullable<ReturnType<typeof useSteps>>) {
-  const { company, setSetting } = useApp()
+  const { company, setSetting, go } = useApp()
   return (
     <section className="card setup span"><header><h2>Deine ersten Schritte</h2><span className="soft">{done} von {steps.length} erledigt</span></header>
       <ol>{steps.map((x) => <li key={x.title} className={x.ok ? 'ok' : x === next ? 'next' : ''}>{x.ok ? <Check size={18} /> : <Circle size={18} />}<div><b>{x.title}</b>{x === next && <><small>{x.how}</small>{x.run ? <Button kind="primary" onClick={x.run}>{x.button}</Button> : <UploadButton />}</>}</div>{!x.ok && x !== next && x.run && x.title !== 'Ersten Beleg buchen' && <Button kind="ghost" onClick={x.run}>Vorziehen</Button>}</li>)}</ol>
+      <p>Du kommst von einem anderen Programm? <button type="button" className="link" onClick={() => go('umstieg')}>Daten übernehmen</button></p>
       <p><button type="button" className="link" onClick={() => setSetting(`start_aus_${company.id}`, '1')}>Ich finde mich allein zurecht, Liste ausblenden</button></p>
     </section>
   )

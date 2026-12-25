@@ -30,6 +30,10 @@ for (const theme of ['light', 'dark']) await step('Rundgang ' + theme, async () 
   document.documentElement.dataset.theme = theme
   for (const v of VIEWS) { await nav(v); await sleep(250); look(v) }
   for (const b of $$('.filters [role=radio]')) { b.click(); await sleep(300); look('Einstellungen ' + b.textContent) }
+  await nav('Kontakte'); $('.help-btn').click(); await wait(() => $('.help-dialog'), 'Hilfe'); look('Hilfe'); await type($('.help-dialog input'), 'rechnung'); look('Hilfe Suche'); await key('Escape'); await wait(() => !$('.modal'), 'zu')
+  await nav('Einstellungen'); await click('Sicherung und Daten'); await click('Daten übernehmen'); await wait(() => title() === 'Umstieg', 'Umstieg'); look('Umstieg Datei')
+  await drop([new File(['Firma;Kundennummer;Ort\nProbe Umstieg;10999;Ulm\n;10998;Bonn\n'], 'kontakte.csv')]); await wait(() => btn('Weiter zur Prüfung'), 'Spalten'); look('Umstieg Spalten')
+  await click('Weiter zur Prüfung'); await wait(() => $('.verdict'), 'Prüfung'); look('Umstieg Prüfung')
   await nav('Rechnungen'); await click('Wiederkehrend'); await click('Neue Vorlage'); await wait(() => $('.modal .item-row'), 'Vorlage'); look('Vorlage'); await key('Escape'); await wait(() => !$('.modal'), 'zu')
   await nav('Bank'); await click('Rechnungen bezahlen'); await wait(() => $('.pay-bar') || $('.empty'), 'Bezahlen'); look('Bezahlen')
   for (const b of ['Zählen', 'Barbewegung']) { await nav('Kasse'); await click(b); await wait(() => $('.modal'), b); look('Kasse ' + b); await key('Escape'); await wait(() => !$('.modal'), 'zu') }

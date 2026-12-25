@@ -16,8 +16,20 @@ run onboarding "$1/start" "$1/onboarding.log" --fresh &
 run befunde "$1/befunde" "$1/befunde.log" --fresh &
 run rueckmeldung "$1/meldung" "$1/rueckmeldung.log" &
 wait
+run umstieg "$1/umstieg" "$1/umstieg.log" --fresh &
+run umstieg-mehrere "$1/umstieg2" "$1/umstieg-mehrere.log" --fresh &
+run hilfe "$1/hilfe" "$1/hilfe.log" &
+run update "$1/update" "$1/update.log" &
+run unlesbar "$1/unlesbar" "$1/unlesbar.log" &
+wait
+# Zählt die Anfragen vor und nach der Antwort auf „Darf die App von selbst suchen?“
+(bash pruefung/update-frage.sh "$1/update-frage" > "$1/update-frage.log" 2>&1; grep -E "FEHLER|Alle Starte" "$1/update-frage.log" | sed "s/^/update-frage: /") &
+# Das ganze Einspielen gibt es nur auf dem Mac, unter Windows übernimmt es das Installationsprogramm
+more=""
+if [ "$(uname)" = Darwin ]; then more=update-echt; bash pruefung/update-echt.sh "$1/update-echt" > "$1/update-echt.log" 2>&1; grep -E "FEHLER|ENDE" "$1/update-echt.log" | sed "s/^/update-echt: /"; fi
+wait
 bad=0
-for s in kernablauf neustart rest nachpruefung onboarding befunde steuerstatus zugang funktionen rueckmeldung; do
+for s in kernablauf neustart rest nachpruefung onboarding befunde steuerstatus zugang funktionen rueckmeldung umstieg umstieg-mehrere hilfe update unlesbar update-frage $more; do
   { grep -q "ENDE ohne Fehler" "$1/$s.log" && ! grep -qE "FEHLER|ENDE mit" "$1/$s.log"; } || { echo "NICHT bestanden: $s"; tail -5 "$1/$s.log"; bad=1; }
 done
 exit $bad

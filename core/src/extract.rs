@@ -28,6 +28,8 @@ pub struct Analysis {
     pub page_count: usize,
     pub lines: Vec<TextLine>,
     pub method: String,
+    /// Warum Seiten nicht gelesen wurden, auf Deutsch. Leer heißt: alles gelesen. Die Seitenbilder sind trotzdem da.
+    pub unread: String,
 }
 
 /// Texterkennung ist austauschbar: Bordmittel von Mac oder Windows, andere Systeme später.

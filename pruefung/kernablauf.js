@@ -91,10 +91,10 @@ await step('Aufgaben', async () => {
   const n = badge('Aufgaben')
   await log('  offen: ' + $$('.queue > button').map((b) => b.textContent).join(' ; '))
   const cand = $$('.queue > button').find((b) => /Beleg gefunden/.test(b.textContent))
-  if (cand) { cand.click(); await wait(() => $('.candidate'), 'Vorschlag'); await log('  ' + $('.candidate').textContent); await key('Enter'); await wait(() => badge('Aufgaben') === n - 1, 'angenommen'); check(true, 'Vorschlag mit Eingabetaste angenommen') }
+  if (cand) { cand.click(); await wait(() => $('.candidate'), 'Vorschlag'); await log('  ' + $('.candidate').textContent); await key('Enter'); await wait(() => badge('Aufgaben') === n - 1 && !cand.isConnected, 'angenommen'); check(true, 'Vorschlag mit Eingabetaste angenommen') }
   for (let i = 0; i < 12; i++) {
     const t = $$('.queue > button').find((b) => /Kontovorschlag/.test(b.textContent)); if (!t) break
-    const m = badge('Aufgaben'); t.click(); await sleep(250); await key('Enter'); await wait(() => badge('Aufgaben') === m - 1, 'Konto bestätigt')
+    const m = badge('Aufgaben'); t.click(); await sleep(250); await key('Enter'); await wait(() => badge('Aufgaben') === m - 1 && !t.isConnected, 'Konto bestätigt')
   }
   await log('  Rest: ' + $$('.queue > button').map((b) => b.textContent).join(' ; '))
   const rest = $$('.queue > button').find((b) => /Beleg fehlt/.test(b.textContent))
@@ -124,7 +124,7 @@ await step('Festschreiben und DATEV', async () => {
   await click('Festschreiben', '.modal-foot'); await wait(() => /festgeschrieben/.test(toast()), 'festgeschrieben'); await log('  ' + toast())
   await nav('Export')
   await click('Alle Buchungen'); await wait(() => btn('CSV sichern'), 'DATEV-Vorschau')
-  check(/Teste die Datei vor echtem Einsatz/.test($('main').textContent) && /noch nicht verbunden/.test($('main').textContent), 'Hinweise zu DATEV sichtbar')
+  check(/nicht amtlich geprüft.*Steuerberatung/.test($('[data-check=datev]')?.textContent ?? '') && /noch nicht verbunden/.test($('main').textContent), 'Hinweise zu DATEV sichtbar')
   await click('CSV sichern'); await wait(() => /EXTF_/.test(toast()), 'DATEV-Datei'); await log('  ' + toast())
   await wait(() => $$('.recent li').length >= 2, 'Exportverlauf'); check(true, 'Exportverlauf zeigt beide Dateien')
 })

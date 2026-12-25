@@ -14,7 +14,7 @@ app="$out/dmg/Buchhaltungspro.app"
 dmg="$out/Buchhaltungspro-$version-arm64.dmg"
 
 # Sonst stehen Ordnernamen des Baurechners im fertigen Programm
-export RUSTFLAGS="--remap-path-prefix=$HOME=bau --remap-path-prefix=$PWD=app"
+export RUSTFLAGS="--remap-path-prefix=$HOME=bau"
 APPLE_SIGNING_IDENTITY="$identity" ui/node_modules/.bin/tauri build --bundles app
 ditto target/release/bundle/macos/Buchhaltungspro.app "$app"
 codesign --verify --deep --strict "$app"

@@ -1,0 +1,1 @@
+if ((await inv('update_status')).ready) await click('Nein, ich suche selbst'); await nav('Einstellungen'); await click('Sicherung und Daten'); await wait(() => $('#updates input'), 'Updates'); await click('Jetzt suchen', '#updates'); await wait(() => $('.update'), 'Fenster'); await end()

@@ -18,6 +18,19 @@ Für alle, die mit Buchhaltungspro arbeiten. Wie die App gebaut ist, steht in [E
 
 Die Windows-Version ist automatisch geprüft, aber noch wenig von Hand erprobt. Kommt dir etwas komisch vor, [melde es](../../../issues/new/choose).
 
+## Aus einem anderen Programm umsteigen
+
+Unter **Einstellungen › Sicherung und Daten › Daten übernehmen** holst du Kontakte, Anfangsbestände, offene Posten und Buchungen in die App. Exportiere sie im alten Programm als CSV, Excel (XLSX) oder im DATEV-Format. Ein ZIP öffnet die App selbst.
+
+Das ZIP aus dem DATEV-Export von Lexware Office, dessen Kontaktvorlage und Kontakte aus sevDesk erkennt die App. Geprüft ist das nur mit nachgebauten Beispieldateien, nicht mit einem echten Export.
+
+1. Zieh alle Dateien zusammen ins Fenster. Die App erkennt an den Überschriften, was darin steckt, und geht sie in der richtigen Reihenfolge mit dir durch. Liegt sie daneben, stellst du unter **Enthält** um. Übernimmst du alle Buchungen des Jahres, stecken die offenen Rechnungen schon darin, dann lass die Liste der offenen Posten weg.
+2. Prüfe die Zuordnung der Spalten. Unter jedem Feld steht ein Wert aus deiner Datei.
+3. Die Prüfung zeigt Fehler, Doppeltes und bei Zahlen die Summenprobe Soll gleich Haben. Bis hierher ist nichts gespeichert.
+4. Mit **übernehmen** sichert die App zuerst den bisherigen Stand und übernimmt dann alles auf einmal.
+
+Unter **Bisherige Importe** machst du einen ganzen Import rückgängig, solange nichts davon festgeschrieben ist. Vergleiche danach die Summen mit deinem alten Programm.
+
 ## Der erste Beleg
 
 1. Beim ersten Start wählst du, ob du deine Firma einrichtest oder mit einer erfundenen Demo-Firma übst. In der Demo kannst du nichts kaputtmachen.
@@ -47,12 +60,25 @@ Neue Rechnung mit `⌘N` oder `Strg+N`. Solange sie Entwurf ist, kannst du alles
 
 Unter **Einstellungen › Sicherung und Daten** richtest du eine verschlüsselte Sicherung ein, zum Beispiel in einem Ordner von iCloud Drive, OneDrive oder Nextcloud. Bewahre Kennwort und Notfallblatt getrennt davon auf. Ohne sie kommt niemand mehr an die Sicherung, auch wir nicht.
 
+## Updates
+
+Gibt es eine neue Version, steht das unten in der Seitenleiste. Du entscheidest, wann sie eingespielt wird. Die App prüft vorher die Signatur und sichert deine Buchhaltung als `Stand-vor-Update-….sqlite` in den Datenordner. Klappt etwas nicht, läuft deine bisherige Version weiter.
+
+Sind Updates eingerichtet, fragt die App beim ersten Start einmal, ob sie täglich nach neuen Versionen suchen darf. Ohne dein Ja sucht sie nie von selbst. Schließt du die Frage ohne Antwort, kommt sie beim nächsten Start wieder.
+
+Unter **Einstellungen › Sicherung und Daten** änderst du deine Antwort. **Jetzt suchen** geht dort jederzeit, egal wie du geantwortet hast. Steht dort, dass noch keine Updates eingerichtet sind, installierst du neue Versionen von Hand über die alte. Das Gleiche gilt, wenn „GitHub antwortet nicht wie erwartet“ erscheint: Für 0.2.0 ist die Auslieferung über die App noch nicht eingerichtet. Auch von 0.1.0 wechselst du von Hand, diese Version hatte noch keine Suche. Deine Daten bleiben dabei erhalten.
+
+## Hilfe in der App
+
+Das Fragezeichen oben rechts oder `F1` erklärt den Bildschirm, auf dem du gerade bist. Darunter durchsuchst du alle häufigen Fragen. Das geht ohne Internet.
+
 ## Tastenkürzel
 
 Unter Windows steht `Strg` für `⌘` und `Alt` für `⌥`. Mit `?` zeigt die App die ganze Liste.
 
 | Kürzel | Wirkung |
 |---|---|
+| `F1` | Hilfe zum aktuellen Bildschirm |
 | `⌘K` | Suchen und springen |
 | `⌘1` bis `⌘9` | Bereich wechseln |
 | `⌘O` | Belege hochladen |
@@ -71,13 +97,13 @@ In einer einzigen Datei auf deinem Rechner:
 - Mac: `~/Library/Application Support/app.buchhaltungspro.desktop/`
 - Windows: `%APPDATA%\app.buchhaltungspro.desktop\`
 
-Belege und Buchungen verlassen den Rechner nur, wenn du sie exportierst oder einen Cloud-Ordner für die Sicherung wählst. Eine Rückmeldung sendet die App erst, wenn du sie abschickst. Fehlerberichte ohne Nachfrage gibt es nur, wenn du sie in den Einstellungen einschaltest.
+Belege und Buchungen verlassen den Rechner nur, wenn du sie exportierst oder einen Cloud-Ordner für die Sicherung wählst. Nach Updates sucht die App nur, wenn du zugestimmt hast oder selbst auf **Jetzt suchen** klickst. GitHub sieht dabei deine Internetadresse, aber nichts aus deiner Buchhaltung. Eine Rückmeldung sendet sie erst, wenn du sie abschickst. Fehlerberichte ohne Nachfrage gibt es nur, wenn du sie in den Einstellungen einschaltest.
 
 ## Was die App nicht kann
 
 - Bank, ELSTER, DATEV und E-Mail sind nicht direkt verbunden.
 - Lohnabrechnung, Shop-Anbindung, Kostenstellen und mehrere Nutzer gibt es nicht.
 - Die Kasse ist ein Kassenbuch, keine Registrierkasse mit technischer Sicherheitseinrichtung.
-- DATEV-Datei, XRechnung und SEPA-Datei folgen den bekannten Vorgaben, sind aber nicht mit den offiziellen Prüfprogrammen geprüft.
+- DATEV-Datei, XRechnung und SEPA-Datei sind nicht amtlich geprüft. Teste die erste Datei jeder Art mit deiner Kanzlei, deinem Empfänger und deiner Bank.
 - Kontonummern und Kennzahlen für 2027 sind nicht amtlich abgeglichen.
 - Die App ist nicht GoBD-zertifiziert und ersetzt keine Steuerberatung.
