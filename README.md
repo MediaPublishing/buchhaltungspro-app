@@ -8,7 +8,7 @@ Buchhaltung für Selbstständige und kleine Firmen, die auf deinem Rechner bleib
 
 ## Herunterladen
 
-Die Dateien liegen unter [Releases](../../releases).
+[Für Mac laden](https://buchhaltungspro.pages.dev/download/mac) · [Für Windows laden](https://buchhaltungspro.pages.dev/download/windows) · [Alle Versionen](../../releases)
 
 | System | Datei | Hinweis |
 |---|---|---|

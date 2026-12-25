@@ -6,14 +6,14 @@ Für alle, die mit Buchhaltungspro arbeiten. Wie die App gebaut ist, steht in [E
 
 ### Mac (Apple-Chip, ab macOS 12)
 
-1. Lade unter [Releases](../../../releases) die Datei mit der Endung `.dmg`.
+1. Lade die [Datei für den Mac](https://buchhaltungspro.pages.dev/download/mac).
 2. Öffne sie und zieh Buchhaltungspro in den Ordner „Programme“.
 3. Starte die App von dort. macOS fragt beim ersten Mal, ob du sie öffnen möchtest.
 
 ### Windows (64 Bit, ab Windows 10)
 
-1. Lade unter [Releases](../../../releases) die Datei `Buchhaltungspro-Setup.exe` und starte sie. Administratorrechte brauchst du nicht.
-2. Das Programm hat noch kein Herausgeber-Zertifikat. Windows zeigt deshalb wahrscheinlich „Der Computer wurde durch Windows geschützt“. Vergleiche vorher die Prüfsumme mit der Datei `SHA256SUMS.txt` im Release: `certutil -hashfile Buchhaltungspro-Setup.exe SHA256`. Stimmt sie, geht es über „Weitere Informationen“ und „Trotzdem ausführen“ weiter.
+1. Lade [Buchhaltungspro-Setup.exe](https://buchhaltungspro.pages.dev/download/windows) und starte sie. Administratorrechte brauchst du nicht.
+2. Das Programm hat noch kein Herausgeber-Zertifikat. Windows zeigt deshalb wahrscheinlich „Der Computer wurde durch Windows geschützt“. Vergleiche vorher die Prüfsumme mit der Datei [`SHA256SUMS.txt`](../../../releases): `certutil -hashfile Buchhaltungspro-Setup.exe SHA256`. Stimmt sie, geht es über „Weitere Informationen“ und „Trotzdem ausführen“ weiter.
 3. Für HEIC-Fotos vom iPhone braucht Windows die HEIF-Bilderweiterungen aus dem Microsoft Store. JPG, PNG und PDF gehen ohne.
 
 Die Windows-Version ist automatisch geprüft, aber noch wenig von Hand erprobt. Kommt dir etwas komisch vor, [melde es](../../../issues/new/choose).

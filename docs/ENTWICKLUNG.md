@@ -41,7 +41,7 @@ Entsteht auf einem Windows-Rechner von GitHub, nur auf Knopfdruck: `gh workflow 
 
 ### Herausgeben
 
-`herausgeben/mac.sh` baut die Mac-App, signiert sie mit einer vorhandenen Developer ID und erstellt die Installationsdatei. Mit dem Namen eines `notarytool`-Profils reicht es App und Datei bei Apple ein und heftet das Ergebnis an, ohne Profil wird nichts hochgeladen. Das Windows-Programm kommt aus dem Windows-Lauf. Beide Dateien und `SHA256SUMS.txt` gehören in ein Release mit der Versionsnummer aus `tauri.conf.json`.
+`herausgeben/mac.sh` baut die Mac-App, signiert sie mit einer vorhandenen Developer ID und erstellt die Installationsdatei. Mit dem Namen eines `notarytool`-Profils reicht es App und Datei bei Apple ein und heftet das Ergebnis an, ohne Profil wird nichts hochgeladen. Das Windows-Programm kommt aus dem Windows-Lauf. Beide Dateien und `SHA256SUMS.txt` gehören in ein Release mit der Versionsnummer aus `tauri.conf.json`. Danach in `site/_redirects` beide Ziele und in `site/index.html` Version und Dateigrößen anpassen und die Webseite neu veröffentlichen, sonst laden die Knöpfe weiter die alte Version.
 
 ## Rückmeldungen
 
