@@ -1,0 +1,48 @@
+// Alles neben dem Kernablauf, einmal wirklich bedient.
+const pickAccount = async (el, q) => { el.focus(); await type(el, q); await sleep(80); await key('Enter'); el.blur(); await sleep(200) }
+await wait(() => $('.figures'), 'Start')
+await step('Beleg aufteilen und Zoom', async () => {
+  await nav('Belegeingang'); await wait(() => $('.doc-form') && $('.sheet img'), 'Beleg')
+  await click('Aufteilen'); await wait(() => $$('.position').length === 2, 'zwei Zeilen'); check(true, 'aufgeteilt')
+  $('[aria-label="Zeile entfernen"]').click(); await wait(() => $$('.position').length === 1, 'eine Zeile'); check(true, 'Zeile wieder entfernt')
+  const w = $('.sheet').offsetWidth; $('[aria-label="Größer"]').click(); await sleep(200); check($('.sheet').offsetWidth > w, 'Beleg vergrößert')
+  $('[aria-label="Original sichern"]').click(); await wait(() => /Original gesichert/.test(toast()), 'Original'); check(true, 'Original gesichert')
+})
+await step('Verwerfen und zurückholen', async () => {
+  const n = badge('Belegeingang'); document.activeElement?.blur(); await key('Backspace', { metaKey: true }); await wait(() => badge('Belegeingang') === n - 1, 'verworfen')
+  await key('z', { metaKey: true }); await wait(() => badge('Belegeingang') === n, 'zurückgeholt'); check(true, 'verworfen und mit ⌘Z zurückgeholt')
+})
+await step('Sichere buchen', async () => { await nav('Belegeingang'); const n = badge('Belegeingang'); await click('sichere buchen'); await wait(() => badge('Belegeingang') < n, 'gebucht'); check(true, toast()) })
+await step('Mahnung', async () => {
+  await nav('Rechnungen'); await click('Überfällig', '.filters'); $('.list tbody tr').click(); await wait(() => btn('als PDF'), 'Mahnknopf')
+  await click('Zahlungserinnerung als PDF'); await wait(() => /Zahlungserinnerung.*gesichert/.test(toast()), 'Erinnerung'); await wait(() => btn('1. Mahnung als PDF'), 'nächste Stufe'); check(true, 'Zahlungserinnerung gesichert, nächste Stufe bereit')
+})
+await step('Rechnung stornieren', async () => { await click('Stornieren', '.doc-form'); await wait(() => $('.modal'), 'Rückfrage'); await click('Stornieren', '.modal-foot'); await wait(() => /Stornorechnung/.test(title()), 'Stornorechnung'); check(true, title()) })
+await step('Angebot wird Rechnung', async () => { await nav('Rechnungen'); await click('Angebote', '.filters'); $('.list tbody tr').click(); await click('Rechnung daraus machen'); await wait(() => /Rechnungsentwurf/.test(title()), 'Entwurf'); check($$('.item').length === 2, 'Positionen übernommen')
+  await click('Position hinzufügen'); check($$('.item').length === 3, 'Position hinzugefügt'); $$('[aria-label="Position entfernen"]')[2].click(); await sleep(900)
+  await click('Löschen', '.page-head'); await click('Löschen', '.modal-foot'); await wait(() => title() === 'Rechnungen', 'gelöscht'); check(true, 'Entwurf gelöscht') })
+await step('Kontakt', async () => { await nav('Kontakte'); await click('Neuer Kontakt'); await fill('Name', 'Testkunde GmbH', '.modal'); await fill('IBAN', 'DE00123', '.modal'); await click('Speichern', '.modal-foot'); await wait(() => /Prüfziffer/.test(toast()), 'IBAN-Prüfung'); check(!!$('.modal'), 'falsche IBAN abgelehnt')
+  await fill('IBAN', '', '.modal'); await click('Speichern', '.modal-foot'); await wait(() => /Testkunde/.test($('main').textContent) && !$('.modal'), 'angelegt'); check(true, 'Kontakt angelegt') })
+await step('Buchung von Hand', async () => {
+  await nav('Buchungen'); await click('Buchen', '.page-head'); await wait(() => $('.modal'), 'Dialog')
+  await fill('Betrag brutto', '25,00', '.modal'); await pickAccount(field('Soll', $('.modal')), 'privatentn'); await pickAccount(field('Haben', $('.modal')), 'kasse'); await fill('Buchungstext', 'Privat aus der Kasse', '.modal')
+  await click('Buchen', '.modal-foot'); await wait(() => !$('.modal') && /Privat aus der Kasse/.test($('main').textContent), 'gebucht'); check(true, 'Handbuchung im Journal')
+  $$('.list tbody tr').find((r) => /Privat aus/.test(r.textContent)).click(); await click('Zurücknehmen', '.entry'); await click('Zurücknehmen', '.modal-foot'); await wait(() => !/Privat aus der Kasse/.test($('main').textContent), 'zurückgenommen'); check(true, 'Handbuchung zurückgenommen')
+})
+await step('Anlagen', async () => { await nav('Anlagen'); await click('Abschreibung 2026 buchen'); await wait(() => /gebucht/.test($('.list').textContent), 'gebucht'); check(true, 'Abschreibung gebucht'); $('.list tbody tr').click(); await wait(() => $('.plan'), 'Plan'); check($$('.plan > div').length === 4, 'Abschreibungsplan über 4 Jahre') })
+await step('Bankkonto und Import ohne Vorgabe', async () => {
+  await nav('Bank'); await click('Konto anlegen'); await fill('Name', 'Tagesgeld', '.modal'); await click('Speichern', '.modal-foot'); await wait(() => $$('.bank-card').length === 3, 'zweites Konto'); check(true, 'zweites Bankkonto')
+  await click('Auszug importieren'); await wait(() => $('.modal .dropzone'), 'Importdialog'); await key('Escape'); check(!$('.modal'), 'Escape schließt den Dialog')
+  const csv = new File(['Buchungstag;Empfaenger;Zweck;Wert\n21.12.2026;Beispiel AG;Test;-12,50\n'], 'seltsam.csv'); await drop([csv]); await wait(() => $('.modal .static'), 'fremde CSV')
+  await log('  Spalten: ' + $$('.mapping select').map((s) => s.selectedOptions[0].textContent).join(', ')); check(!!$('.modal .list'), 'fremde Spaltennamen lesbar'); await key('Escape')
+})
+await step('Regeln und Konten', async () => {
+  await nav('Einstellungen'); await click('Gelernte Regeln', '.filters'); await wait(() => $('.switch'), 'Regeln'); $('.switch').click(); await wait(() => !$('.switch').checked, 'aus'); check(true, 'Regel ausgeschaltet')
+  await click('Kontenrahmen', '.filters'); await click('Konto anlegen'); await fill('Nummer', '4931', '.modal'); await fill('Bezeichnung', 'Druckmuster', '.modal'); await pickAccount(field('Ähnlich wie', $('.modal')), 'bürobed'); await click('Anlegen', '.modal-foot'); await wait(() => /Druckmuster/.test($('.list').textContent), 'Konto'); check(true, 'eigenes Konto angelegt')
+  await click('Darstellung', '.filters'); await click('Dunkel'); check(true, 'Farbschema umgeschaltet')
+  await click('Firma', '.filters'); await fill('IBAN', 'DE12', '.settings'); await wait(() => /Prüfziffer/.test(toast()), 'Prüfung'); await wait(() => /DE85/.test(field('IBAN').value), 'alter Wert zurück'); check(true, 'falsche Firmen-IBAN abgelehnt, alter Wert steht wieder da')
+  await click('Daten', '.filters'); await click('Beispieldateien sichern', '.settings'); await wait(() => /Beispieldateien gesichert/.test(toast()), 'Beispiele'); check(true, 'Beispieldateien gesichert')
+  await click('Frische Demo mit SKR04'); await wait(() => /SKR04/.test($('.company').textContent), 'Demo', 60000); check(true, 'zweite Demo mit SKR04')
+})
+await step('Fragezeichen und Ziffern', async () => { document.activeElement?.blur(); await key('?'); check(!!$('.shortcuts'), 'Hilfe mit ?'); await key('Escape'); await key('4', { metaKey: true }); await wait(() => title() === 'Bank', 'Sprung'); check(true, '⌘4 springt zur Bank') })
+await end()

@@ -1,0 +1,13 @@
+target/
+node_modules/
+ui/dist/
+gen/
+shots/
+belege/
+Buchhaltungspro.app/
+windows/
+.DS_Store
+__pycache__/
+site/dist/
+site/.shell-build/
+.wrangler/

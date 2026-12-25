@@ -1,0 +1,23 @@
+#!/bin/bash
+# Alle Bedienprüfungen, auf Mac und Windows gleich. Aufruf: pruefung/alle.sh <neuer Ordner>
+cd "$(dirname "$0")/.." || exit 1
+# Reste eines früheren Laufs verfälschen das Ergebnis: alte Daten in der App, altes „ENDE ohne Fehler“ im Protokoll
+[ -e "$1" ] && { echo "Den Ordner $1 gibt es schon. Bitte einen neuen nehmen."; exit 1; }
+mkdir -p "$1"
+run() { bash pruefung/lauf.sh "$1" "$2" "${@:4}" 2>&1 | tee "$3" | grep -E "FEHLER|ENDE|Texterkennung bereit" | sed "s/^/$1: /"; }
+(run kernablauf "$1/kern" "$1/kernablauf.log"; run neustart "$1/kern" "$1/neustart.log") &
+run rest "$1/rest" "$1/rest.log" &
+run steuerstatus "$1/steuer" "$1/steuerstatus.log" --fresh &
+run funktionen "$1/funk" "$1/funktionen.log" &
+wait
+run nachpruefung "$1/nach" "$1/nachpruefung.log" &
+run zugang "$1/zugang" "$1/zugang.log" &
+run onboarding "$1/start" "$1/onboarding.log" --fresh &
+run befunde "$1/befunde" "$1/befunde.log" --fresh &
+run rueckmeldung "$1/meldung" "$1/rueckmeldung.log" &
+wait
+bad=0
+for s in kernablauf neustart rest nachpruefung onboarding befunde steuerstatus zugang funktionen rueckmeldung; do
+  { grep -q "ENDE ohne Fehler" "$1/$s.log" && ! grep -qE "FEHLER|ENDE mit" "$1/$s.log"; } || { echo "NICHT bestanden: $s"; tail -5 "$1/$s.log"; bad=1; }
+done
+exit $bad

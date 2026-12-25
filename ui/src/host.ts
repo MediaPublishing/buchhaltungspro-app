@@ -1,0 +1,54 @@
+// Einzige Stelle, die weiß, worin die Oberfläche läuft: Mac oder Windows. Für den Browser
+// würde nur diese Datei ausgetauscht, der Rest ruft immer `call`.
+import { invoke } from '@tauri-apps/api/core'
+
+export type Json = any
+export interface OutFile { name: string; b64: string }
+
+declare global {
+  interface Window { __START__?: { view: string; theme: string; check: boolean; script: boolean; os?: string } }
+}
+export const start = window.__START__ ?? { view: '', theme: '', check: false, script: false }
+
+export const isMac = start.os !== 'windows'
+document.documentElement.dataset.os = isMac ? 'macos' : 'windows'
+export const DEVICE = isMac ? 'Mac' : 'PC'
+export const SHOW_FILE = isMac ? 'Im Finder zeigen' : 'Im Explorer zeigen'
+/** Befehlstaste auf dem Mac, Strg unter Windows. AltGr meldet sich dort als Strg mit Alt und zählt nicht. */
+export const mod = (e: { metaKey: boolean; ctrlKey: boolean; altKey: boolean }) => (isMac ? e.metaKey : e.ctrlKey && !e.altKey)
+/** Tastenkürzel in der Schreibweise des Systems */
+export const keyLabel = (k: string) => (isMac ? k : k.replaceAll('⌘', 'Strg+').replaceAll('⌥', 'Alt+').replaceAll('↩', 'Enter').replaceAll('⌫', 'Rücktaste').replaceAll('⇥', 'Tab'))
+
+let company = 0
+export const setCompanyId = (id: number) => { company = id }
+export const companyId = () => company
+
+export const init = () => invoke<void>('init')
+/** Die letzten Aufrufe für Fehlerberichte: nur ihr fester Name und ob sie geklappt haben, nie Inhalte */
+const steps: { schritt: string; ok: boolean }[] = []
+export const trail = () => steps.slice()
+const note = (schritt: string, ok: boolean) => { if (['counts', 'vault.status', 'bootstrap', 'accounts'].includes(schritt) && ok) return; steps.push({ schritt, ok }); if (steps.length > 12) steps.shift() }
+export const call = <T = Json>(method: string, params: Record<string, unknown> = {}) =>
+  invoke<T>('api', { method, params: { company, ...params } }).then((r) => { note(method, true); return r }, (e) => { note(method, false); throw e })
+/** Programmversion, System und die Stelle eines Absturzes beim letzten Mal */
+export const diagnose = () => invoke<{ version: string; os_version: string; arch: string; database: number; crash: string }>('diagnose')
+export const forgetCrash = () => invoke<void>('forget_crash')
+/** Öffnet eine Seite von buchhaltungspro.pages.dev im Browser */
+export const openPage = (page: string) => invoke<void>('open_page', { page })
+export const saveFile = (file: OutFile) => invoke<string | null>('save_file', { file })
+export const saveFolder = (folder: string, files: OutFile[]) => invoke<string | null>('save_folder', { folder, files })
+export const backup = () => invoke<string | null>('backup')
+export const pickFolder = () => invoke<string | null>('pick_folder')
+/** Lässt eine Sicherung wählen. `restore` spielt danach genau diese zurück. */
+export const pickBackup = () => invoke<{ name: string; encrypted: boolean; created: string } | null>('pick_backup', { path: null })
+export const restore = (pass: string) => invoke<string>('restore', { pass })
+export const reveal = (path?: string) => invoke<void>('reveal', { path: path ?? null })
+export const viewReady = () => invoke<void>('view_ready')
+export const log = (text: string) => invoke<void>('script_log', { text })
+
+export const toB64 = (f: Blob) => new Promise<string>((ok, bad) => {
+  const r = new FileReader()
+  r.onload = () => ok(String(r.result).split(',')[1] ?? '')
+  r.onerror = () => bad('Die Datei konnte nicht gelesen werden.')
+  r.readAsDataURL(f)
+})

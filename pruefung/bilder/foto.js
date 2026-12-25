@@ -1,0 +1,1 @@
+await nav('Belegeingang'); await sleep(400); $$('.queue button').find((b) => /Gasthaus/.test(b.textContent)).click(); await wait(() => /Gasthaus/.test(field('Lieferant')?.value ?? ''), 'x'); field('Betrag brutto').focus(); await sleep(700); await end()

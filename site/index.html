@@ -1,0 +1,169 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Buchhaltungspro · Buchhaltung, die auf deinem Rechner bleibt</title>
+<meta name="description" content="App für Mac und Windows, für Selbstständige und kleine Firmen: Belege lesen, Bank abgleichen, E-Rechnungen schreiben, Umsatzsteuer und EÜR. Ohne Konto, ohne Internet.">
+<meta name="theme-color" content="#35215c"><script src="/assets/shell/theme-init.js?v=5be759e4d53b"></script>
+<link rel="canonical" href="https://buchhaltungspro.pages.dev/">
+<meta property="og:type" content="website"><meta property="og:locale" content="de_DE"><meta property="og:site_name" content="Buchhaltungspro"><meta property="og:title" content="Deine Buchhaltung. Bleibt auf deinem Rechner."><meta property="og:description" content="Beleg reinziehen, Vorschlag prüfen, buchen. Eine Mac-App von AInauten."><meta property="og:url" content="https://buchhaltungspro.pages.dev/"><meta property="og:image" content="https://buchhaltungspro.pages.dev/assets/bilder/vorschau.jpg"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630"><meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="/favicon.ico" sizes="any"><link rel="icon" href="/favicon.png" type="image/png" sizes="32x32"><link rel="icon" href="/assets/icon-192.png" type="image/png" sizes="192x192"><link rel="apple-touch-icon" href="/apple-touch-icon.png" sizes="180x180">
+<link rel="stylesheet" href="/assets/shell/ainauten-shell.css?v=7931f95917eb"><link rel="stylesheet" href="/styles.css">
+<script src="/assets/shell/ainauten-shell.js?v=b42b887045b7" defer></script><script src="/app.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#main">Zum Inhalt</a>
+<!-- AINAUTEN_HEADER_START --><div id="ainauten-header"><link rel="preload" as="image" href="/assets/nauti-logo.png"/><header class="ainauten-shell-header sticky top-0 z-50 border-b border-[var(--border)] bg-[var(--bg-secondary)] "><div class="mx-auto w-full max-w-[1104px] px-4 sm:px-6 ainauten-shell-container"><div class="flex h-14 items-center justify-between"><a href="/" class="flex min-w-0 items-center gap-3" aria-label="AINAUTEN BUCHHALTUNGSPRO"><span class="grid h-8 w-8 shrink-0 place-items-center"><img src="/assets/nauti-logo.png" alt="Nauti" class="h-7 w-7 object-contain" width="28" height="28"/></span><span class="min-w-0 overflow-hidden whitespace-normal font-sans text-[11px] font-bold uppercase leading-[1.15] tracking-[0.07em] text-[var(--text-primary)] sm:truncate sm:text-sm sm:leading-normal">AINAUTEN <span class="text-[var(--accent)]">BUCHHALTUNGSPRO</span></span></a><nav class="hidden min-w-0 flex-1 items-center justify-center gap-1 px-4 lg:flex" aria-label="Tool-Navigation"><a href="/#rundgang" class="inline-flex h-[var(--h-control)] box-border items-center rounded-full px-3 text-sm font-medium text-[var(--text-muted)] transition-colors hover:bg-[var(--accent-light)] hover:text-[var(--text-primary)]">Rundgang</a><a href="/#e-rechnung" class="inline-flex h-[var(--h-control)] box-border items-center rounded-full px-3 text-sm font-medium text-[var(--text-muted)] transition-colors hover:bg-[var(--accent-light)] hover:text-[var(--text-primary)]">E-Rechnung</a><a href="/#sicherung" class="inline-flex h-[var(--h-control)] box-border items-center rounded-full px-3 text-sm font-medium text-[var(--text-muted)] transition-colors hover:bg-[var(--accent-light)] hover:text-[var(--text-primary)]">Sicherung</a><a href="/#grenzen" class="inline-flex h-[var(--h-control)] box-border items-center rounded-full px-3 text-sm font-medium text-[var(--text-muted)] transition-colors hover:bg-[var(--accent-light)] hover:text-[var(--text-primary)]">Grenzen</a></nav><div class="flex items-center gap-2"><div class="relative hidden lg:block"><button type="button" class="inline-flex h-[var(--h-control)] box-border items-center justify-center rounded-lg border border-[var(--border-strong)] bg-[var(--bg-secondary)] px-3 text-sm font-semibold text-[var(--text-secondary)] transition-colors hover:bg-[var(--accent-light)] hover:text-[var(--text-primary)] gap-1.5" aria-expanded="false" aria-haspopup="true">Alle Tools<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-chevron-down h-4 w-4" aria-hidden="true"><path d="m6 9 6 6 6-6"></path></svg></button></div><button class="inline-flex h-[var(--h-control)] w-[var(--h-control)] box-border items-center justify-center rounded-lg border border-[var(--border-strong)] bg-[var(--bg-secondary)] text-[var(--text-muted)] transition-colors hover:bg-[var(--accent-light)] hover:text-[var(--text-primary)] " aria-label="Theme wechseln"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-sun h-4 w-4"><circle cx="12" cy="12" r="4"></circle><path d="M12 2v2"></path><path d="M12 20v2"></path><path d="m4.93 4.93 1.41 1.41"></path><path d="m17.66 17.66 1.41 1.41"></path><path d="M2 12h2"></path><path d="M20 12h2"></path><path d="m6.34 17.66-1.41 1.41"></path><path d="m19.07 4.93-1.41 1.41"></path></svg></button><button class="inline-flex h-[var(--h-control)] w-[var(--h-control)] box-border items-center justify-center rounded-lg border border-[var(--border-strong)] text-[var(--text-muted)] transition-all hover:bg-[var(--accent-light)] hover:text-[var(--text-primary)] lg:hidden" aria-label="Menü öffnen"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-menu h-5 w-5"><line x1="4" x2="20" y1="12" y2="12"></line><line x1="4" x2="20" y1="6" y2="6"></line><line x1="4" x2="20" y1="18" y2="18"></line></svg></button></div></div></div></header></div><!-- AINAUTEN_HEADER_END -->
+<main id="main">
+
+<section class="hero" aria-labelledby="titel">
+  <div class="wrap hero-text">
+    <h1 id="titel">Deine Buchhaltung.<span>Bleibt auf deinem Rechner.</span></h1>
+    <div>
+      <p class="lead">Beleg reinziehen, Vorschlag prüfen, buchen. Dazu Rechnungen, Bankabgleich, Umsatzsteuer und Auswertungen. Alles in einer App, die ohne Internet läuft und kein Konto von dir will.</p>
+      <p class="actions"><a class="button hell" href="https://github.com/MediaPublishing/buchhaltungspro-app/releases">Herunterladen</a><a class="text-link" href="#rundgang">Rundgang ansehen</a><a class="text-link" href="#grenzen">Was noch fehlt</a><a class="text-link" href="/faq">Häufige Fragen</a></p>
+      <p class="meta">Vorabversion für Macs mit Apple-Chip ab macOS 12 und Windows ab 10. Windows warnt beim ersten Start, weil das Programm noch kein Herausgeber-Zertifikat hat. <a href="https://github.com/MediaPublishing/buchhaltungspro-app/blob/main/docs/ANLEITUNG.md">Zur Anleitung</a></p>
+    </div>
+  </div>
+  <div class="wrap">
+    <figure class="buehne" id="buehne">
+      <div class="fenster">
+        <img class="tag" src="/assets/bilder/eingang-hell.webp" width="1920" height="1230" alt="Belegeingang von Buchhaltungspro: links die Liste der Belege, in der Mitte das Original einer Versicherungsrechnung, rechts die erkannten Felder und der Buchungsvorschlag 4360 Versicherungen." fetchpriority="high">
+        <img class="nacht" src="/assets/bilder/eingang-dunkel.webp" width="1920" height="1230" alt="Belegeingang von Buchhaltungspro in dunkler Darstellung." loading="lazy">
+        <i class="ampel" aria-hidden="true"></i>
+        <span class="platz" aria-hidden="true"></span>
+        <span class="papier" aria-hidden="true"><img src="/assets/bilder/beleg.webp" width="751" height="1066" alt=""><i></i></span>
+        <i class="feld f1" aria-hidden="true"></i><i class="feld f2" aria-hidden="true"></i><i class="feld f3" aria-hidden="true"></i><i class="feld f4" aria-hidden="true"></i><i class="feld f5" aria-hidden="true"></i><i class="feld f6" aria-hidden="true"></i>
+      </div>
+      <figcaption>Echte App, erfundene Demo-Firma. <button type="button" class="nochmal" id="nochmal" hidden>Animation wiederholen</button></figcaption>
+    </figure>
+  </div>
+</section>
+
+<section class="wrap rundgang" id="rundgang" aria-labelledby="rundgang-titel">
+  <h2 id="rundgang-titel">Einmal durch den Monat</h2>
+  <div class="spur">
+    <div class="schritte">
+      <article data-bild="eingang">
+        <h3>Belege kommen rein</h3>
+        <p>PDF, Handyfoto oder E-Rechnung ins Fenster ziehen. Die Texterkennung läuft auf deinem Rechner. Gelb markiert ist, was die App gelesen hat, und neben jedem Buchungsvorschlag steht der Grund.</p>
+        <p class="klein">Korrigierst du ein Konto, merkt sie sich das für den nächsten Beleg vom selben Lieferanten.</p>
+        <div class="bild"><img class="tag" src="/assets/bilder/eingang-hell.webp" width="1920" height="1230" loading="lazy" alt="Belegeingang mit Original und erkannten Feldern"><img class="nacht" src="/assets/bilder/eingang-dunkel.webp" width="1920" height="1230" loading="lazy" alt="Belegeingang mit Original und erkannten Feldern"></div>
+      </article>
+      <article data-bild="bank">
+        <h3>Die Bank dazu</h3>
+        <p>Du importierst den Kontoauszug als CSV oder CAMT.053. Zahlungen mit passendem Beleg ordnet die App selbst zu, auch Teilzahlungen und Skonto. Der Rest landet in deinen Aufgaben.</p>
+        <div class="bild"><img class="tag" src="/assets/bilder/bank-hell.webp" width="1920" height="1230" loading="lazy" alt="Bankumsätze mit dem Vermerk automatisch oder offen"><img class="nacht" src="/assets/bilder/bank-dunkel.webp" width="1920" height="1230" loading="lazy" alt="Bankumsätze mit dem Vermerk automatisch oder offen"></div>
+      </article>
+      <article data-bild="abschluss">
+        <h3>Der Monat wird zugemacht</h3>
+        <p>Eine Liste zeigt, was noch fehlt: ungebuchte Belege, ein lückenhafter Auszug, Vorsteuer ohne Beleg. Danach schreibst du den Monat fest. Ab dann geht jede Änderung nur noch per Storno, und das Protokoll hält sie fest.</p>
+        <div class="bild"><img class="tag" src="/assets/bilder/abschluss-hell.webp" width="1920" height="1230" loading="lazy" alt="Monatsabschluss mit drei offenen Punkten"><img class="nacht" src="/assets/bilder/abschluss-dunkel.webp" width="1920" height="1230" loading="lazy" alt="Monatsabschluss mit drei offenen Punkten"></div>
+      </article>
+      <article data-bild="auswertung">
+        <h3>Finanzamt und Steuerberatung</h3>
+        <p>EÜR, BWA, Summen und Salden, offene Posten. Für die Umsatzsteuer zeigt dir die App die Werte je Kennzahl, du überträgst sie in ELSTER. Deine Steuerberatung bekommt eine Buchungsdatei im DATEV-Format.</p>
+        <p class="klein">Kontenrahmen SKR03 oder SKR04. Kleinunternehmer und steuerfreie Berufe sind mitgedacht.</p>
+        <div class="bild"><img class="tag" src="/assets/bilder/auswertung-hell.webp" width="1920" height="1230" loading="lazy" alt="Einnahmenüberschussrechnung für 2026"><img class="nacht" src="/assets/bilder/auswertung-dunkel.webp" width="1920" height="1230" loading="lazy" alt="Einnahmenüberschussrechnung für 2026"></div>
+      </article>
+    </div>
+    <div class="klebt" aria-hidden="true"></div>
+  </div>
+</section>
+
+<section class="erechnung" id="e-rechnung" aria-labelledby="er-titel">
+  <div class="wrap">
+    <div class="er-text">
+      <h2 id="er-titel">Ab wann musst du E-Rechnungen schreiben?</h2>
+      <fieldset class="wahl"><legend>Dein Umsatz im Jahr 2026</legend>
+        <label><input type="radio" name="umsatz" value="2028" checked><span>bis 800.000 €</span></label>
+        <label><input type="radio" name="umsatz" value="2027"><span>über 800.000 €</span></label>
+      </fieldset>
+      <p class="datum" aria-live="polite"><span id="er-datum">1. Januar 2028</span></p>
+      <p id="er-satz">Bis Ende 2027 darfst du Firmen in Deutschland noch Papier schicken, mit ihrem Einverständnis auch ein normales PDF.</p>
+      <p class="klein">Das gilt für Rechnungen an andere Unternehmen im Inland. Ausgenommen sind unter anderem Kleinbeträge bis 250 €, viele steuerfreie Leistungen und Rechnungen von Kleinunternehmern. Empfangen können musst du E-Rechnungen schon seit 2025. Nachlesen: <a href="https://www.gesetze-im-internet.de/ustg_1980/__14.html">§ 14</a> und <a href="https://www.gesetze-im-internet.de/ustg_1980/__27.html">§ 27 Abs. 38 UStG</a>.</p>
+    </div>
+    <div class="er-bild">
+      <div class="fenster"><img class="tag" src="/assets/bilder/rechnung-hell.webp" width="1920" height="1230" loading="lazy" alt="Ausgangsrechnung über 4.938,50 € mit dem Knopf E-Rechnung sichern und GiroCode auf dem PDF"><img class="nacht" src="/assets/bilder/rechnung-dunkel.webp" width="1920" height="1230" loading="lazy" alt="Ausgangsrechnung mit dem Knopf E-Rechnung sichern"><i class="ampel" aria-hidden="true"></i></div>
+      <p>Buchhaltungspro speichert zu deiner Rechnung eine XRechnung und ein PDF mit GiroCode. Kommt eine XRechnung oder ein ZUGFeRD-PDF rein, liest die App die Daten direkt aus der Datei. Mit dem offiziellen Prüfprogramm ist unser Export noch nicht geprüft.</p>
+    </div>
+  </div>
+</section>
+
+<section class="wrap mehr" aria-labelledby="mehr-titel">
+  <div class="mehr-kopf"><h2 id="mehr-titel">Was sonst noch am Monatsende liegen bleibt</h2>
+    <div class="reiter" role="tablist" aria-label="Weitere Bereiche">
+      <button type="button" role="tab" id="r-planung" aria-controls="t-planung" aria-selected="true">Planung</button>
+      <button type="button" role="tab" id="r-zahlen" aria-controls="t-zahlen" aria-selected="false" tabindex="-1">Rechnungen bezahlen</button>
+      <button type="button" role="tab" id="r-kasse" aria-controls="t-kasse" aria-selected="false" tabindex="-1">Kasse</button>
+      <button type="button" role="tab" id="r-uebersicht" aria-controls="t-uebersicht" aria-selected="false" tabindex="-1">Übersicht</button>
+    </div>
+  </div>
+  <div class="tafel" role="tabpanel" id="t-planung" aria-labelledby="r-planung">
+    <p>Auf dem Konto liegen 7.551 €. Frei verfügbar sind 6.018 €, weil Umsatzsteuer und eine Rücklage für Steuern auf den Gewinn schon abgezogen sind. Die Kurve zeigt, wie es in den nächsten Monaten weitergeht.</p>
+    <div class="fenster"><img class="tag" src="/assets/bilder/planung-hell.webp" width="1920" height="1230" loading="lazy" alt="Planung mit voraussichtlichem Kontostand und frei verfügbarem Betrag"><img class="nacht" src="/assets/bilder/planung-dunkel.webp" width="1920" height="1230" loading="lazy" alt="Planung mit voraussichtlichem Kontostand und frei verfügbarem Betrag"><i class="ampel" aria-hidden="true"></i></div>
+  </div>
+  <div class="tafel" role="tabpanel" id="t-zahlen" aria-labelledby="r-zahlen" hidden>
+    <p>Fällige Lieferantenrechnungen anhaken, eine SEPA-Datei sichern, im Online-Banking hochladen und dort freigeben. Für eine einzelne Rechnung reicht der GiroCode und die Banking-App auf dem Handy.</p>
+    <div class="fenster"><img class="tag" src="/assets/bilder/zahlen-hell.webp" width="1920" height="1230" loading="lazy" alt="Rechnungen bezahlen mit einer ausgewählten Rechnung über 166,60 €"><img class="nacht" src="/assets/bilder/zahlen-dunkel.webp" width="1920" height="1230" loading="lazy" alt="Rechnungen bezahlen mit einer ausgewählten Rechnung"><i class="ampel" aria-hidden="true"></i></div>
+  </div>
+  <div class="tafel" role="tabpanel" id="t-kasse" aria-labelledby="r-kasse" hidden>
+    <p>Bar bezahlt? Das Kassenbuch rechnet den Bestand mit und lässt ihn nicht ins Minus rutschen. Beim Zählen gibst du Scheine und Münzen ein und siehst sofort die Differenz.</p>
+    <div class="fenster"><img class="tag" src="/assets/bilder/kasse-hell.webp" width="1920" height="1230" loading="lazy" alt="Kassenbuch für Dezember 2026 mit Endbestand 228,70 €"><img class="nacht" src="/assets/bilder/kasse-dunkel.webp" width="1920" height="1230" loading="lazy" alt="Kassenbuch für Dezember 2026"><i class="ampel" aria-hidden="true"></i></div>
+  </div>
+  <div class="tafel" role="tabpanel" id="t-uebersicht" aria-labelledby="r-uebersicht" hidden>
+    <p>Morgens reinschauen und wissen, was ansteht: Belege zum Prüfen, ungeklärte Zahlungen, wer dir noch Geld schuldet und wann die nächste Umsatzsteuer fällig ist.</p>
+    <div class="fenster"><img class="tag" src="/assets/bilder/uebersicht-hell.webp" width="1920" height="1230" loading="lazy" alt="Übersicht mit Einnahmen, Ausgaben, offenen Posten und Umsatzsteuer"><img class="nacht" src="/assets/bilder/uebersicht-dunkel.webp" width="1920" height="1230" loading="lazy" alt="Übersicht mit Einnahmen, Ausgaben und offenen Posten"><i class="ampel" aria-hidden="true"></i></div>
+  </div>
+</section>
+
+<section class="sicherung" id="sicherung" aria-labelledby="si-titel">
+  <div class="wrap">
+    <h2 id="si-titel">In deine Cloud kommt nur eine verschlossene Datei</h2>
+    <svg class="weg" viewBox="0 0 960 220" role="img" aria-label="Die Buchhaltung wird auf deinem Rechner verschlüsselt. Erst danach liegt die Datei im Cloud-Ordner.">
+      <path class="linie" d="M210 100H750"/>
+      <g class="geraet"><rect x="60" y="40" width="150" height="100" rx="10"/><path d="M40 156h190"/><path d="M92 70h60M92 90h86M92 110h42"/></g>
+      <g class="cloud"><path d="M800 140h84a34 34 0 0 0 4-68 48 48 0 0 0-92-8 38 38 0 0 0 4 76z"/></g>
+      <g class="paket"><rect class="blatt" x="-26" y="-32" width="52" height="64" rx="6"/><path class="zeilen" d="M-14-14h28M-14 0h28M-14 14h16"/><g class="schloss"><rect x="-17" y="-6" width="34" height="27" rx="5"/><path d="M-10-6v-8a10 10 0 0 1 20 0v8"/></g></g>
+      <text x="135" y="196">Dein Rechner</text><text x="480" y="196">verschlüsseln</text><text x="840" y="196">Cloud-Ordner</text>
+    </svg>
+    <div class="si-spalten">
+      <p>Du wählst einen Ordner in iCloud Drive, Google Drive, Dropbox, OneDrive oder Nextcloud. Die App sichert dort nach Änderungen im Hintergrund und beim Beenden. Verschlüsselt wird vorher, auf deinem Rechner.</p>
+      <p>Den Schlüssel hast nur du. Verlierst du Kennwort und Notfallblatt, kommt niemand mehr an die Sicherung, auch wir nicht. Deshalb gibt es in der App eine Probe, die zeigt, ob dein Schlüssel noch passt.</p>
+      <p>Für den Datenschutz ist das ein guter Anfang. Den Vertrag mit deinem Cloud-Dienst und die Frage nach dem Speicherort klärst du trotzdem selbst. Ob der Dienst die Datei schon hochgeladen hat, sieht die App nicht.</p>
+    </div>
+  </div>
+</section>
+
+<section class="wrap grenzen" id="grenzen" aria-labelledby="gr-titel">
+  <div><h2 id="gr-titel">Das kann sie noch nicht</h2><p>Ganz ehrlich: Große Anbieter mit Bankvertrag und ELSTER-Zugang nehmen dir ein paar Wege ab, die du hier selbst gehst.</p></div>
+  <dl>
+    <div><dt>Bankverbindung</dt><dd>Du lädst den Auszug bei deiner Bank herunter und importierst ihn.</dd></div>
+    <div><dt>ELSTER</dt><dd>Die App rechnet, das Übertragen der Werte machst du.</dd></div>
+    <div><dt>DATEV</dt><dd>Es gibt eine Datei für die Steuerberatung, keine direkte Verbindung. Offiziell geprüft ist sie nicht.</dd></div>
+    <div><dt>E-Mail</dt><dd>Rechnungen verschickst du aus deinem Mailprogramm.</dd></div>
+    <div><dt>Lohn, Shops, Team</dt><dd>Lohnabrechnung, Shop-Anbindung und mehrere Nutzer gibt es nicht.</dd></div>
+    <div><dt>Steuerberatung</dt><dd>Ersetzt die App nicht. Kläre deinen Fall, bevor du dich auf die Werte verlässt.</dd></div>
+  </dl>
+</section>
+
+<section class="wrap rueckmeldung" id="rueckmeldung" aria-labelledby="rm-titel" hidden>
+  <div><h2 id="rm-titel">Was müsste sie können, damit du wechselst?</h2><p>Schreib uns, was dir fehlt oder komisch vorkommt. Bitte keine Kundennamen, Beträge oder Kontonummern.</p><p class="klein">Du programmierst selbst? Der Quellcode liegt auf <a href="https://github.com/MediaPublishing/buchhaltungspro-app">GitHub</a>, und <a href="https://github.com/MediaPublishing/buchhaltungspro-app/blob/main/CONTRIBUTING.md">so machst du mit</a>.</p></div>
+  <form id="formular" novalidate>
+    <fieldset class="wahl"><legend>Worum geht es?</legend>
+      <label><input type="radio" name="art" value="idee" checked><span>Idee</span></label>
+      <label><input type="radio" name="art" value="fehler"><span>Fehler</span></label>
+      <label><input type="radio" name="art" value="frage"><span>Frage</span></label>
+      <label><input type="radio" name="art" value="code"><span>Code beitragen</span></label>
+    </fieldset>
+    <label class="zeile" for="text">Deine Nachricht<textarea id="text" name="text" rows="5" maxlength="2000" required></textarea></label>
+    <label class="zeile" for="kontakt">E-Mail für Rückfragen (freiwillig)<input id="kontakt" name="kontakt" type="email" maxlength="254" autocomplete="email"></label>
+    <button class="button" type="submit">Absenden</button>
+    <p class="klein">Gespeichert werden Nachricht, Datum und deine E-Mail, falls du sie angibst. Nach 180 Tagen löschen wir den Eintrag. Mehr in der <a href="https://learn.ainauten.com/privacy/">Datenschutzerklärung</a>.</p>
+    <p class="status" id="status" role="status"></p>
+  </form>
+</section>
+</main>
+<!-- AINAUTEN_FOOTER_START --><div id="ainauten-footer"><footer class="border-t border-[var(--border)] bg-[var(--bg-muted)] "><div class="mx-auto w-full max-w-[1104px] px-4 sm:px-6 ainauten-shell-container py-8"><div class="grid grid-cols-2 gap-8 lg:grid-cols-5"><div class="col-span-2 md:col-span-2"><h4 class="mb-3 text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">Alle Tools</h4><div class="grid gap-4 sm:grid-cols-2"><div><p class="mb-2 text-[11px] font-bold uppercase tracking-[0.13em] text-[var(--accent)]">News, Support &amp; Wissen</p><ul class="space-y-2"><li><a href="https://search.ainauten.com/" class="text-sm text-[var(--text-secondary)] transition-colors hover:text-[var(--accent)]">Newsletter Suche</a></li><li><a href="https://news.ainauten.com/" class="text-sm text-[var(--text-secondary)] transition-colors hover:text-[var(--accent)]">Nautis AI News</a></li><li><a href="https://help.ainauten.com/" class="text-sm text-[var(--text-secondary)] transition-colors hover:text-[var(--accent)]">Knowledge Base</a></li><li><a href="https://nauti.ainauten.com/" class="text-sm text-[var(--text-secondary)] transition-colors hover:text-[var(--accent)]">Nauti Chatbot</a></li></ul></div><div><p class="mb-2 text-[11px] font-bold uppercase tracking-[0.13em] text-[var(--accent)]">Prompts, Daten &amp; Teilen</p><ul class="space-y-2"><li><a href="https://widget.ainauten.com/" class="text-sm text-[var(--text-secondary)] transition-colors hover:text-[var(--accent)]">AI Summary Widget</a></li><li><a href="https://promptlinks.ainauten.com/" class="text-sm text-[var(--text-secondary)] transition-colors hover:text-[var(--accent)]">PromptLinks</a></li><li><a href="https://prompts.ainauten.com/" class="text-sm text-[var(--text-secondary)] transition-colors hover:text-[var(--accent)]">AInauten Prompts</a></li><li><a href="https://privacy.ainauten.com/" class="text-sm text-[var(--text-secondary)] transition-colors hover:text-[var(--accent)]">Privacy Filter</a></li></ul></div><div><p class="mb-2 text-[11px] font-bold uppercase tracking-[0.13em] text-[var(--accent)]">Agenten &amp; Coding</p><ul class="space-y-2"><li><a href="https://design.ainauten.com/" class="text-sm text-[var(--text-secondary)] transition-colors hover:text-[var(--accent)]">DESIGN.md Generator</a></li><li><a href="https://skills.ainauten.com/" class="text-sm text-[var(--text-secondary)] transition-colors hover:text-[var(--accent)]">Skills Creator</a></li><li><a href="https://loops.ainauten.com/" class="text-sm text-[var(--text-secondary)] transition-colors hover:text-[var(--accent)]">Loops</a></li></ul></div></div></div><div><h4 class="mb-3 text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">AInauten</h4><ul class="space-y-2"><li><a href="https://www.ainauten.com/" target="_blank" rel="noopener noreferrer" class="ainauten-footer-link inline-flex items-center gap-1 text-sm text-[var(--text-secondary)] transition-colors hover:text-[var(--accent)]">AInauten.com<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-arrow-up-right h-3 w-3"><path d="M7 7h10v10"></path><path d="M7 17 17 7"></path></svg></a></li><li><a href="https://www.ainauten.com/" target="_blank" rel="noopener noreferrer" class="ainauten-footer-link inline-flex items-center gap-1 text-sm text-[var(--text-secondary)] transition-colors hover:text-[var(--accent)]">Newsletter<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-arrow-up-right h-3 w-3"><path d="M7 7h10v10"></path><path d="M7 17 17 7"></path></svg></a></li><li><a href="https://vip.ainauten.com/" target="_blank" rel="noopener noreferrer" class="ainauten-footer-link inline-flex items-center gap-1 text-sm text-[var(--text-secondary)] transition-colors hover:text-[var(--accent)]">AInauten Journey<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-arrow-up-right h-3 w-3"><path d="M7 7h10v10"></path><path d="M7 17 17 7"></path></svg></a></li></ul></div><div><h4 class="mb-3 text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">Membership</h4><ul class="space-y-2"><li><a href="https://vip.ainauten.com/ai-automation-expert" target="_blank" rel="noopener noreferrer" class="ainauten-footer-link inline-flex items-center gap-1 text-sm text-[var(--text-secondary)] transition-colors hover:text-[var(--accent)]">AI Automation Community<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-arrow-up-right h-3 w-3"><path d="M7 7h10v10"></path><path d="M7 17 17 7"></path></svg></a></li><li><a href="https://learn.ainauten.com/" target="_blank" rel="noopener noreferrer" class="ainauten-footer-link inline-flex items-center gap-1 text-sm text-[var(--text-secondary)] transition-colors hover:text-[var(--accent)]">AInauten Lernplattform<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-arrow-up-right h-3 w-3"><path d="M7 7h10v10"></path><path d="M7 17 17 7"></path></svg></a></li><li><a href="https://www.ainauten.com/upgrade" target="_blank" rel="noopener noreferrer" class="ainauten-footer-link inline-flex items-center gap-1 text-sm text-[var(--text-secondary)] transition-colors hover:text-[var(--accent)]">AInauten Deep-Dives<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-arrow-up-right h-3 w-3"><path d="M7 7h10v10"></path><path d="M7 17 17 7"></path></svg></a></li></ul></div><div><h4 class="mb-3 text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">Über uns</h4><ul class="space-y-2"><li><a href="https://learn.ainauten.com/impressum/" target="_blank" rel="noopener noreferrer" class="ainauten-footer-link inline-flex items-center gap-1 text-sm text-[var(--text-secondary)] transition-colors hover:text-[var(--accent)]">Impressum<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-arrow-up-right h-3 w-3"><path d="M7 7h10v10"></path><path d="M7 17 17 7"></path></svg></a></li><li><a href="https://learn.ainauten.com/privacy/" target="_blank" rel="noopener noreferrer" class="ainauten-footer-link inline-flex items-center gap-1 text-sm text-[var(--text-secondary)] transition-colors hover:text-[var(--accent)]">Datenschutz<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-arrow-up-right h-3 w-3"><path d="M7 7h10v10"></path><path d="M7 17 17 7"></path></svg></a></li><li><a href="https://learn.ainauten.com/agb/" target="_blank" rel="noopener noreferrer" class="ainauten-footer-link inline-flex items-center gap-1 text-sm text-[var(--text-secondary)] transition-colors hover:text-[var(--accent)]">AGB<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-arrow-up-right h-3 w-3"><path d="M7 7h10v10"></path><path d="M7 17 17 7"></path></svg></a></li><li><a href="https://learn.ainauten.com/contact/" target="_blank" rel="noopener noreferrer" class="ainauten-footer-link inline-flex items-center gap-1 text-sm text-[var(--text-secondary)] transition-colors hover:text-[var(--accent)]">Kontakt<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-arrow-up-right h-3 w-3"><path d="M7 7h10v10"></path><path d="M7 17 17 7"></path></svg></a></li></ul></div></div></div></footer></div><!-- AINAUTEN_FOOTER_END -->
+</body>
+</html>

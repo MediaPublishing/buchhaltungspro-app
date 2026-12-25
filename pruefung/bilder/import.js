@@ -1,0 +1,1 @@
+const f = await inv('api', { method: 'demo.files', params: {} }); await drop(f.filter((x) => /csv/.test(x.name)).map(file)); await wait(() => $('.modal .list'), 'x'); $('.mapping summary').click(); await end()

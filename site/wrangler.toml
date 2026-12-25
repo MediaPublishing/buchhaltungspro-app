@@ -1,0 +1,12 @@
+name = "buchhaltungspro"
+compatibility_date = "2026-10-04"
+pages_build_output_dir = "dist"
+
+# Rückmeldungen von der Webseite und aus der App. Die Tabelle steht in schema.sql.
+# Angelegt mit --jurisdiction eu: Die Daten bleiben in der EU. Das lässt sich nur beim Anlegen festlegen.
+# Ohne diesen Block bleibt das Formular versteckt und die Annahme antwortet mit 503.
+# Die Kennung ist ein Platzhalter. Trag deine eigene Datenbank ein.
+[[d1_databases]]
+binding = "DB"
+database_name = "buchhaltungspro-rueckmeldungen-eu"
+database_id = "00000000-0000-0000-0000-000000000000"

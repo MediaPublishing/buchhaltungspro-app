@@ -1,0 +1,113 @@
+# Baut und prüft die Windows-Fassung. Läuft nur auf Knopfdruck, nie von selbst.
+name: Windows
+on:
+  workflow_dispatch:
+    inputs:
+      teil:
+        description: Welcher Teil
+        type: choice
+        options: [alles, tests, bedienung, paket]
+        default: alles
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  PYTHONUTF8: 1
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  tests:
+    if: inputs.teil == 'alles' || inputs.teil == 'tests'
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: tests-${{ hashFiles('Cargo.lock') }}
+          restore-keys: pruefen-
+      - run: npm --prefix ui ci
+      - run: npm --prefix ui run build
+      - run: cargo test --workspace --no-run
+      - name: Texterkennung auf englischem Windows
+        run: cargo run -p bp-recognition --example lesen -- demo-assets/kassenbon.jpg demo-assets/bewirtung.jpg
+      # Deutsches Windows bringt sie mit, der englische Prüfrechner lädt sie nach. Das dauert rund eine Viertelstunde.
+      - name: Deutsche Texterkennung einrichten
+        shell: cmd
+        run: dism -Online -Add-Capability -CapabilityName:Language.OCR~~~de-DE~0.0.1.0 -NoRestart
+      - name: Texterkennung auf deutschem Windows
+        run: cargo run -p bp-recognition --example lesen -- demo-assets/kassenbon.jpg demo-assets/bewirtung.jpg
+      - name: Automatische Tests
+        run: cargo test --workspace --no-fail-fast
+
+  bedienung:
+    if: inputs.teil == 'alles' || inputs.teil == 'bedienung'
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: bedienung-${{ hashFiles('Cargo.lock') }}
+          restore-keys: pruefen-
+      - run: npm --prefix ui ci
+      - run: npm --prefix ui run build
+      - run: cargo build
+      # Nicht unter target: Das kommt aus dem Zwischenspeicher und brächte alte Ergebnisse mit
+      - name: Bedienung wie ein Mensch
+        run: bash pruefung/alle.sh ergebnis
+      - name: Bilder
+        if: always()
+        run: bash pruefung/bilder.sh ergebnis
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: pruefung
+          path: |
+            ergebnis/**/*.log
+            ergebnis/**/*.png
+            ergebnis/**/*.csv
+
+  paket:
+    if: inputs.teil == 'alles' || inputs.teil == 'paket'
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: paket-${{ hashFiles('Cargo.lock') }}
+      - run: npm --prefix ui ci
+      - run: ui/node_modules/.bin/tauri build
+      - run: mkdir -p out && cp target/release/bundle/nsis/Buchhaltungspro_0.1.0_x64-setup.exe out/Buchhaltungspro-Setup.exe
+      - run: python -m pip install --quiet pillow
+      - name: Installieren, starten, neu starten, entfernen
+        run: python pruefung/windows_paket.py
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: paket
+          path: |
+            out/*.exe
+            out/*.png

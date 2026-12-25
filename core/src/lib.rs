@@ -1,0 +1,27 @@
+//! Kernlogik von Buchhaltungspro. Kennt weder Fenster noch Oberfläche.
+pub mod api;
+pub mod bank_import;
+pub mod cash;
+pub mod chart;
+pub mod closing;
+pub mod datev;
+pub mod db;
+pub mod demo;
+pub mod documents;
+pub mod einvoice;
+pub mod extract;
+pub mod girocode;
+pub mod inbox;
+pub mod invoices;
+pub mod matching;
+pub mod money;
+pub mod pdf;
+pub mod planning;
+pub mod posting;
+pub mod recurring;
+pub mod reports;
+pub mod sepa;
+pub mod suggest;
+pub mod tax;
+pub mod vault;
+pub mod workspace;

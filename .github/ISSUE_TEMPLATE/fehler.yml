@@ -1,0 +1,32 @@
+name: Fehler melden
+description: Etwas klappt nicht oder rechnet falsch
+labels: [Fehler]
+body:
+  - type: markdown
+    attributes:
+      value: Bitte keine echten Belege, Kundennamen, Beträge oder Kontonummern. Die Demo-Firma reicht fast immer.
+  - type: textarea
+    id: passiert
+    attributes:
+      label: Was ist passiert, und was hast du erwartet?
+    validations:
+      required: true
+  - type: textarea
+    id: schritte
+    attributes:
+      label: Schritte bis zum Fehler
+      placeholder: "1. Demo-Firma öffnen\n2. …"
+    validations:
+      required: true
+  - type: dropdown
+    id: system
+    attributes:
+      label: System
+      options: [Mac, Windows]
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version der App und des Systems
+      placeholder: Buchhaltungspro 0.1.0, Windows 11

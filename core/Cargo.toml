@@ -1,0 +1,24 @@
+[package]
+name = "bp-core"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-only"
+description = "Kernlogik: Steuer, Buchung, Abgleich, Auswertung, Export. Ohne Oberfläche."
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+chrono.workspace = true
+rusqlite = { version = "0.37", features = ["bundled", "backup"] }
+regex = "1"
+sha2 = "0.10"
+base64 = "0.22"
+roxmltree = "0.20"
+# E-Rechnung: XML aus ZUGFeRD-PDFs holen
+lopdf = { version = "0.42", default-features = false }
+# GiroCode auf Rechnungen
+qrcodegen = "1.8"
+# Verschlüsselte Sicherung: Argon2id für das Passwort, XChaCha20-Poly1305 für den Inhalt
+argon2 = "0.5"
+chacha20poly1305 = "0.10"
+getrandom = "0.3"

@@ -1,0 +1,1 @@
+await click('Eigene Firma'); await fill('Name der Firma', 'Werkstatt Probe', '.modal'); await click('Weiter', '.modal-foot'); await click('Weiter', '.modal-foot'); await click('Firma anlegen', '.modal-foot'); await wait(() => $('.setup'), 'x'); await sleep(5500); await end()

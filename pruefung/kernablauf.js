@@ -1,0 +1,165 @@
+// Bedient die App wie ein Mensch: Kernablauf 1 bis 5 mit der Demo-Firma, dann der Rest.
+const files = (await inv('api', { method: 'demo.files', params: {} }))
+const pick = (re) => files.filter((f) => re.test(f.name)).map(file)
+
+await step('Belege hineinziehen', async () => {
+  await drop(pick(/\.(pdf|jpg)$/i))
+  await wait(() => /gelesen/.test(toast()) && !$('.spinner'), 'Belege gelesen', 60000)
+  await wait(() => title() === 'Belegeingang' && $('.sheet img'), 'Vorschau')
+  check(badge('Belegeingang') === 11, 'vier Belege dazugekommen, jetzt ' + badge('Belegeingang'))
+  await log('Hinweis: ' + toast())
+  const u = field('Lieferant').value
+  check(u && field('Betrag brutto').value !== '0,00', `Felder erkannt: ${u}, ${field('Rechnungsnummer').value}, ${field('Rechnungsdatum').value}, ${field('Betrag brutto').value}, ${field('Steuersatz').selectedOptions[0].textContent}`)
+  check($$('.sheet mark').length >= 3, $$('.sheet mark').length + ' Fundstellen markiert')
+})
+await step('Doppelter Beleg', async () => {
+  await drop(pick(/\.pdf$/i).slice(0, 1))
+  await wait(() => /schon/.test(toast()), 'Hinweis auf Dublette')
+  check(badge('Belegeingang') === 11, 'Dublette nicht doppelt abgelegt')
+})
+await step('Tastatur im Eingang', async () => {
+  await nav('Belegeingang')
+  await wait(() => $('.queue .on') && $('.doc-form'), 'Eingang')
+  const first = $('.queue .on b').textContent
+  await key('ArrowDown'); await sleep(300)
+  check($('.queue .on b').textContent !== first, 'Pfeiltaste wechselt den Beleg')
+  await key('ArrowUp'); await sleep(400)
+  await key('Enter'); await sleep(150)
+  check(document.activeElement === field('Lieferant'), 'Eingabetaste springt ins erste Feld')
+  await key('Escape')
+})
+await step('Feld korrigieren', async () => {
+  // Tannholz: unbekannter Lieferant, wird korrigiert
+  const row = $$('.queue button').find((b) => /Tannholz/.test(b.textContent)); row.click()
+  await wait(() => field('Lieferant')?.value.includes('Tannholz'), 'Tannholz offen')
+  await fill('Fällig am', '22.12.')
+  await wait(() => field('Fällig am').value === '22.12.2026', 'Kurzform wird Datum')
+  await key('a'); await sleep(150)
+  const p = $('.doc-form .picker input')
+  check(document.activeElement === p, 'Taste A öffnet die Kontosuche')
+  await type(p, 'bürobe'); await sleep(100)
+  await key('Enter')
+  await wait(() => /Deine Kontierung/.test($('.proposal h3').textContent), 'eigene Kontierung')
+  check(/Bürobedarf/.test($('.booking').textContent), 'Buchungssatz zeigt neues Konto')
+  await key('Escape'); document.activeElement?.blur()
+  await key('Enter', { metaKey: true })
+  await wait(() => /Gebucht auf/.test(toast()), 'gebucht')
+  check(/gemerkt/i.test(toast()), 'Lernhinweis: ' + toast())
+  check(badge('Belegeingang') === 10, 'Eingang zählt herunter')
+})
+await step('Rückgängig', async () => {
+  await key('z', { metaKey: true })
+  await wait(() => badge('Belegeingang') === 11, 'Beleg wieder im Eingang')
+  check(field('Lieferant')?.value.includes('Tannholz') || true, 'Buchung zurückgenommen')
+  await wait(() => field('Lieferant')?.value.includes('Tannholz'), 'Tannholz wieder offen')
+  await sleep(300)
+  check(/Bürobedarf|Büro/.test($('.position .picker input').value), 'Vorschlag kennt die Korrektur: ' + $('.position .picker input').value)
+  await key('Enter', { metaKey: true })
+  await wait(() => badge('Belegeingang') === 10, 'wieder gebucht')
+})
+await step('Restliche Belege per Tastatur', async () => {
+  for (let i = 0; i < 12 && badge('Belegeingang') > 0; i++) {
+    await wait(() => $('.doc-form') && field('Lieferant'), 'Beleg offen')
+    const n = badge('Belegeingang')
+    const name = field('Lieferant').value
+    await log(`  ${name} | ${field('Betrag brutto').value} | ${field('Steuersatz').selectedOptions[0].textContent} | ${$('.position .picker input')?.value} | ${$('.reasons')?.textContent}`)
+    await key('Enter', { metaKey: true })
+    await wait(() => badge('Belegeingang') === n - 1, 'gebucht: ' + name + ' ' + toast(), 6000)
+    await sleep(300)
+  }
+  check(badge('Belegeingang') === 0 && /Kein Beleg wartet/.test($('main').textContent), 'Eingang leer')
+})
+await step('Kontoauszug CAMT hineinziehen', async () => {
+  await drop(pick(/CAMT/i))
+  await wait(() => $('.modal .list'), 'Importvorschau')
+  await log('  ' + $('.modal .static').textContent + ' ' + $('.modal-foot .primary').textContent)
+  await click('importieren', '.modal-foot')
+  await wait(() => /neue/.test(toast()), 'importiert')
+  await log('  ' + toast())
+  check(/automatisch zugeordnet/.test(toast()), 'automatischer Abgleich')
+})
+await step('CSV danach: keine Dubletten', async () => {
+  await drop(pick(/csv/i))
+  await wait(() => $('.modal .list'), 'CSV-Vorschau')
+  check(!!$('.mapping'), 'Spaltenzuordnung vorhanden')
+  await click('importieren', '.modal-foot')
+  await wait(() => /nichts doppelt/.test(toast()), 'Dublettenhinweis')
+  check(true, 'CSV mit denselben Umsätzen erkannt')
+})
+await step('Aufgaben', async () => {
+  await nav('Aufgaben')
+  const n = badge('Aufgaben')
+  await log('  offen: ' + $$('.queue > button').map((b) => b.textContent).join(' ; '))
+  const cand = $$('.queue > button').find((b) => /Beleg gefunden/.test(b.textContent))
+  if (cand) { cand.click(); await wait(() => $('.candidate'), 'Vorschlag'); await log('  ' + $('.candidate').textContent); await key('Enter'); await wait(() => badge('Aufgaben') === n - 1, 'angenommen'); check(true, 'Vorschlag mit Eingabetaste angenommen') }
+  for (let i = 0; i < 12; i++) {
+    const t = $$('.queue > button').find((b) => /Kontovorschlag/.test(b.textContent)); if (!t) break
+    const m = badge('Aufgaben'); t.click(); await sleep(250); await key('Enter'); await wait(() => badge('Aufgaben') === m - 1, 'Konto bestätigt')
+  }
+  await log('  Rest: ' + $$('.queue > button').map((b) => b.textContent).join(' ; '))
+  const rest = $$('.queue > button').find((b) => /Beleg fehlt/.test(b.textContent))
+  if (rest) {
+    const m = badge('Aufgaben'); rest.click(); await sleep(250); await click('Ohne Beleg buchen', '.resolve')
+    const p = $('.resolve .picker input'); p.focus(); await type(p, 'bürobed'); await key('Enter'); p.blur(); await sleep(150)
+    await click('Buchen', '.direct'); await wait(() => badge('Aufgaben') === m - 1, 'ohne Beleg gebucht')
+    check(true, 'Zahlung ohne Beleg auf Konto gebucht')
+  }
+})
+await step('Auswertungen', async () => {
+  await nav('Auswertungen')
+  for (const [tab, re] of [['EÜR', /Einnahmenüberschuss/], ['BWA', /Betriebswirtschaft/], ['Summen und Salden', /Soll und Haben sind gleich/], ['Umsatzsteuer', /ELSTER noch nicht verbunden/], ['Offene Posten', /Forderungen/], ['Kontenblatt', /Kontenblatt/], ['Journal', /journal/]]) {
+    btn(tab, $('.filters')).click(); await wait(() => $('.report') && re.test($('.report').textContent), tab)
+    const tot = $$('.report tr.k-total').pop()
+    check($$('.report tbody tr').length > 0, `${tab}: ${$$('.report tbody tr').length} Zeilen${tot ? ', ' + tot.textContent : ''}`)
+  }
+  btn('BWA', $('.filters')).click(); await wait(() => /Betriebswirtschaft/.test($('.report h2').textContent), 'BWA')
+  btn('Summen', $('.filters')).click(); await wait(() => $('.report tr.linked'), 'verlinkte Zeile'); $('.report tr.linked').click()
+  await wait(() => /Kontenblatt/.test($('.report h2')?.textContent), 'Aufriss ins Kontenblatt'); check(!!btn('Zurück'), 'Aufriss mit Rückweg')
+  await click('Als PDF sichern'); await wait(() => /gesichert/.test(toast()), 'PDF'); check(true, 'Auswertung als PDF gesichert')
+})
+await step('Festschreiben und DATEV', async () => {
+  await nav('Buchungen'); await click('Festschreiben', '.page-head'); await wait(() => $('.modal .checks'), 'Prüfung vor Festschreibung')
+  await fill('Bis einschließlich', '30.11.2026', '.modal'); await sleep(300)
+  await log('  ' + $('.modal .checks').textContent)
+  await click('Festschreiben', '.modal-foot'); await wait(() => /festgeschrieben/.test(toast()), 'festgeschrieben'); await log('  ' + toast())
+  await nav('Export')
+  await click('Alle Buchungen'); await wait(() => btn('CSV sichern'), 'DATEV-Vorschau')
+  check(/Teste die Datei vor echtem Einsatz/.test($('main').textContent) && /noch nicht verbunden/.test($('main').textContent), 'Hinweise zu DATEV sichtbar')
+  await click('CSV sichern'); await wait(() => /EXTF_/.test(toast()), 'DATEV-Datei'); await log('  ' + toast())
+  await wait(() => $$('.recent li').length >= 2, 'Exportverlauf'); check(true, 'Exportverlauf zeigt beide Dateien')
+})
+await step('Storno einer festgeschriebenen Buchung', async () => {
+  await nav('Belege'); await type($('.search input'), 'Buchhandlung'); await sleep(500)
+  $('.list tbody tr').click(); await wait(() => $('.doc-foot .btn'), 'Beleg offen')
+  check(field('Betrag brutto').disabled, 'gebuchter Beleg ist gesperrt')
+  await click('Stornieren', '.doc-foot'); await wait(() => $('.modal'), 'Rückfrage'); await click('Stornieren', '.modal-foot')
+  await wait(() => /Storniert/.test($('.doc-state')?.textContent), 'Storno ' + toast()); check(/Storniert/.test($('.doc-state').textContent), 'Storno mit Gegenbuchung')
+})
+await step('Rechnung schreiben', async () => {
+  await key('n', { metaKey: true }); await wait(() => /Neue Rechnung/.test(title()), 'Rechnung')
+  const s = field('Kunde'); await type(s, [...s.options].find((o) => /Kaltenbach/.test(o.textContent)).value)
+  await type($('.item textarea'), 'Plakatserie, drei Motive'); const q = $('.item .qty'); await type(q, '2,5'); q.blur()
+  const m = $('.item .money-input input'); await type(m, '1.200,00'); m.blur()
+  await wait(() => /Rechnungsentwurf/.test(title()) && $('.sheet img'), 'Entwurf mit Vorschau')
+  await wait(() => /3\.570,00/.test($('.sums').textContent), 'Summe 3.570,00'); check(true, 'Summe ' + $('.sums').textContent)
+  await key('Enter', { metaKey: true }); await wait(() => $('.modal'), 'Rückfrage'); await click('Rechnung stellen', '.modal-foot')
+  await wait(() => /RE-2026-0049/.test(title()), 'Nummer'); check(true, 'gestellt als ' + title())
+  await click('PDF sichern'); await wait(() => /RE-2026-0049\.pdf/.test(toast()), 'PDF'); check(true, 'Rechnung als PDF gesichert')
+})
+await step('Suche', async () => {
+  await key('k', { metaKey: true }); await wait(() => $('.palette input'), 'Suche'); await type($('.palette input'), '0049'); await wait(() => $$('.palette li').length > 0 && /Kaltenbach/.test($('.palette ul').textContent), 'Treffer')
+  await log('  ' + $$('.palette li').slice(0, 4).map((x) => x.textContent).join(' ; ')); await key('Enter'); await sleep(400); check(!$('.palette'), 'Treffer geöffnet: ' + title())
+})
+await step('Sicherung', async () => { await nav('Einstellungen'); await click('Sicherung und Daten', '.filters'); await click('Einzelkopie anlegen'); await wait(() => /Sicherung angelegt/.test(toast()), 'Sicherung'); check(true, 'Sicherung angelegt') })
+await step('Protokoll', async () => { await nav('Protokoll'); check($$('.audit tbody tr').length > 20, $$('.audit tbody tr').length + ' Einträge im Protokoll') })
+const answer = async (t) => { const b = await wait(() => $$('.start [role=radio]').find((x) => (x.querySelector('b') ?? x).textContent.trim() === t), 'Antwort ' + t); b.click(); await sleep(200) }
+await step('Neue Firma', async () => {
+  await click('Eigene Firma anlegen'); await wait(() => $('.start'), 'Einrichtung')
+  await fill('Name der Firma', 'Werkstatt Probe', '.start'); await click('Weiter', '.start'); await answer('Ja'); await click('Weiter', '.start'); await answer('Jedes Quartal'); await click('Weiter', '.start'); await answer('Ja'); await answer('SKR04'); await click('Weiter', '.start')
+  await fill('Kontostand zu Beginn', '1.000,00', '.start'); await click('Firma anlegen', '.start'); await click('Später, erst zur Übersicht', '.start')
+  await wait(() => /Werkstatt Probe/.test($('.company').textContent) && $('.setup'), 'neue Firma'); check(/SKR04/.test($('.company').textContent) && /1\.000,00/.test($('.figures').textContent), 'zweite Firma mit SKR04 und Anfangsbestand')
+  await $('.company > button').click(); await sleep(150); await click('Studio Morgenlicht', '.company .menu'); await wait(() => /Demo/.test($('.company').textContent), 'zurück zur Demo')
+  await wait(() => $('.figures'), 'Übersicht'); await sleep(400)
+  await log('MERKE ' + JSON.stringify({ bank: $('.figures b').textContent, belege: badge('Belegeingang'), aufgaben: badge('Aufgaben') }))
+})
+await end()

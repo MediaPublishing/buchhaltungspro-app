@@ -1,0 +1,16 @@
+name: Idee oder fachliche Korrektur
+description: Etwas fehlt, oder ein Konto, eine Kennzahl oder ein Steuerschlüssel stimmt nicht
+labels: [Idee]
+body:
+  - type: textarea
+    id: idee
+    attributes:
+      label: Worum geht es?
+      description: Beschreib die Situation im Alltag. Bitte ohne echte Kundendaten.
+    validations:
+      required: true
+  - type: input
+    id: quelle
+    attributes:
+      label: Quelle
+      description: Bei fachlichen Korrekturen, zum Beispiel der amtliche Vordruck
