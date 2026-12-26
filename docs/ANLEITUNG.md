@@ -66,7 +66,7 @@ Gibt es eine neue Version, steht das unten in der Seitenleiste. Du entscheidest,
 
 Sind Updates eingerichtet, fragt die App beim ersten Start einmal, ob sie täglich nach neuen Versionen suchen darf. Ohne dein Ja sucht sie nie von selbst. Schließt du die Frage ohne Antwort, kommt sie beim nächsten Start wieder.
 
-Unter **Einstellungen › Sicherung und Daten** änderst du deine Antwort. **Jetzt suchen** geht dort jederzeit, egal wie du geantwortet hast. Steht dort, dass noch keine Updates eingerichtet sind, installierst du neue Versionen von Hand über die alte. Das Gleiche gilt, wenn „GitHub antwortet nicht wie erwartet“ erscheint: Für 0.2.0 ist die Auslieferung über die App noch nicht eingerichtet. Auch von 0.1.0 wechselst du von Hand, diese Version hatte noch keine Suche. Deine Daten bleiben dabei erhalten.
+Unter **Einstellungen › Sicherung und Daten** änderst du deine Antwort. **Jetzt suchen** geht dort jederzeit, egal wie du geantwortet hast. Steht dort, dass noch keine Updates eingerichtet sind, installierst du neue Versionen von Hand über die alte. Auch von 0.1.0 wechselst du von Hand, diese Version hatte noch keine Suche. Deine Daten bleiben dabei erhalten.
 
 ## Hilfe in der App
 

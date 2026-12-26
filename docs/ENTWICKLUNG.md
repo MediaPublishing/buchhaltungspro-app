@@ -92,7 +92,7 @@ Für die Ausgaben aus diesem Projekt sind die Schritte 1 und 2 erledigt, der öf
 
 0.1.0 kennt keine Updates. Wer sie nutzt, installiert die erste Version mit Updates einmal von Hand.
 
-`pruefung/update-echt.sh` spielt den ganzen Weg auf dem Mac mit Wegwerfschlüsseln durch. Nur die Entwicklungsfassung liest dafür `BP_PRUEF_GITHUB`, `BP_PRUEF_UPDATE` und `BP_PRUEF_SCHLUESSEL`. `pruefung/update-ohne-datei.sh` zeigt, was die App sagt, solange im Release `updates` keine Datei liegt. Es fragt dafür wirklich bei GitHub an.
+`pruefung/update-echt.sh` spielt den ganzen Weg auf dem Mac mit Wegwerfschlüsseln durch. Nur die Entwicklungsfassung liest dafür `BP_PRUEF_GITHUB`, `BP_PRUEF_UPDATE` und `BP_PRUEF_SCHLUESSEL`. `pruefung/update-github.sh` sucht wirklich bei GitHub und zeigt, was die App danach sagt.
 
 ## Rückmeldungen
 

@@ -27,7 +27,7 @@ Installation und erste Schritte: **[Anleitung](docs/ANLEITUNG.md)**
 - **Monatsende:** Checkliste, Festschreibung, Storno statt Löschen, Änderungsprotokoll, Buchungsdatei im DATEV-Format.
 - **Umstieg:** Kontakte, offene Posten, Buchungen und Anfangsbestände aus CSV, Excel oder DATEV-Format, auch als ZIP, mit Prüfung vorab und Rücknahme.
 - **Hilfe:** Erklärung je Bildschirm und durchsuchbare Fragen, ohne Internet.
-- **Updates:** Ab 0.2.0 fragt die App beim ersten Start, ob sie einmal am Tag nach neuen Versionen suchen darf. Eingespielt wird nur, was du bestätigst. Die Auslieferung darüber ist noch nicht eingerichtet, bis dahin lädst du neue Versionen von Hand.
+- **Updates:** Ab 0.2.0 fragt die App beim ersten Start, ob sie einmal am Tag nach neuen Versionen suchen darf. Eingespielt wird nur, was du bestätigst.
 - **Außerdem:** Kassenbuch, Liquiditätsplanung, SEPA-Datei, mehrere Firmen, verschlüsselte Sicherung, Bedienung komplett per Tastatur, hell und dunkel.
 
 <table><tr>
