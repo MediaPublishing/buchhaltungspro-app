@@ -6,7 +6,8 @@ import { faultOf, openReport } from './report'
 export interface Account { no: string; name: string; kind: string; key: string; auto: string; usual: string; custom: number; used: number }
 export interface Tax { code: string; label: string; short: string; rate: number; kind: string; help: string }
 export interface ToastOpts { action?: { label: string; run: () => void }; error?: boolean }
-export interface Ask { title: string; text?: React.ReactNode; ok: string; danger?: boolean; date?: string }
+/** `body` steht unter dem Text und braucht ein breites Fenster, zum Beispiel für die Daten vor dem Senden */
+export interface Ask { title: string; text?: React.ReactNode; body?: React.ReactNode; ok: string; danger?: boolean; date?: string }
 
 /** Erledigte erste Schritte einer Firma */
 export interface Setup { bank: boolean; tx: boolean; doc: boolean; address: boolean; booked: boolean }
@@ -21,7 +22,7 @@ export interface Ctx {
   taxes: Tax[]
   /** Was amtlich geprüft ist und was nicht, siehe core/src/pruefstand.rs */
   checks: Json[]
-  counts: { documents: number; transactions: number; setup: Setup }
+  counts: { documents: number; transactions: number; proposals: number; setup: Setup }
   /** Stand der automatischen Sicherung */
   vault: Json
   period: Period
@@ -37,6 +38,8 @@ export interface Ctx {
   ask: (a: Ask) => Promise<false | string>
   switchCompany: (id: number) => Promise<void>
   upload: (files: File[]) => void
+  /** Lässt einen Ordner wählen und liest alle Belege darin ein */
+  uploadFolder: () => void
   openImport: (f?: File) => void
   newCompany: () => void
 }

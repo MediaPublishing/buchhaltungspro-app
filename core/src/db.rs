@@ -207,7 +207,32 @@ CREATE INDEX entries_tx ON entries(tx_id) WHERE tx_id IS NOT NULL;
 CREATE INDEX allocations_entry ON allocations(entry_id);
 PRAGMA user_version = 5;
 "#;
-pub const VERSION: i64 = 5;
+/// Vorschläge einer AI warten hier auf dich, bis dahin ändern sie nichts. Jeder Zugriff von außen steht in einem Protokoll, das sich nicht verändern lässt.
+const V6: &str = r#"
+CREATE TABLE ai_proposals(
+  id INTEGER PRIMARY KEY, company_id INTEGER NOT NULL REFERENCES companies(id), origin TEXT NOT NULL, kind TEXT NOT NULL CHECK(kind IN ('beleg','buchung','tabelle')),
+  document_id INTEGER REFERENCES documents(id), payload_json TEXT NOT NULL, bytes BLOB, reason TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'offen' CHECK(status IN ('offen','angenommen','abgelehnt','ersetzt')), entry_id INTEGER, before_json TEXT NOT NULL DEFAULT 'null',
+  created TEXT NOT NULL, decided TEXT NOT NULL DEFAULT '');
+CREATE INDEX ai_proposals_company ON ai_proposals(company_id, status);
+CREATE TABLE ai_access(
+  id INTEGER PRIMARY KEY, at TEXT NOT NULL, client TEXT NOT NULL, tool TEXT NOT NULL, company_id INTEGER, ok INTEGER NOT NULL, detail TEXT NOT NULL);
+CREATE TRIGGER ai_access_update BEFORE UPDATE ON ai_access BEGIN SELECT RAISE(ABORT, 'Das Zugriffsprotokoll ist nicht veränderbar.'); END;
+CREATE TRIGGER ai_access_delete BEFORE DELETE ON ai_access BEGIN SELECT RAISE(ABORT, 'Das Zugriffsprotokoll ist nicht veränderbar.'); END;
+PRAGMA user_version = 6;
+"#;
+pub const VERSION: i64 = 6;
+
+/// Öffnet die vorhandene Datenbank neben der laufenden App. Legt nichts an und baut nichts um, das macht nur die App selbst.
+pub fn attach(path: &Path) -> Res<Connection> {
+    let c = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX).map_err(|_| "Buchhaltungspro ist noch nicht eingerichtet. Öffne die App einmal.".to_string())?;
+    c.busy_timeout(std::time::Duration::from_secs(5)).map_err(e)?;
+    c.execute_batch("PRAGMA foreign_keys = ON; PRAGMA synchronous = FULL;").map_err(e)?;
+    if version(&c)? != VERSION {
+        return Err("Die Datenbank passt nicht zu dieser Version von Buchhaltungspro. Öffne die App einmal, dann ist sie aktuell.".into());
+    }
+    Ok(c)
+}
 
 fn version(c: &Connection) -> Res<i64> {
     c.query_row("PRAGMA user_version", [], |r| r.get(0)).map_err(e)
@@ -224,7 +249,7 @@ fn migrate(c: &Connection) -> Res<()> {
     }
     c.execute_batch("BEGIN IMMEDIATE").map_err(e)?;
     let run = || -> Res<()> {
-        for (n, sql) in [(0, SCHEMA), (1, V2), (2, V3), (3, V4), (4, V5)] {
+        for (n, sql) in [(0, SCHEMA), (1, V2), (2, V3), (3, V4), (4, V5), (5, V6)] {
             if version(c)? <= n {
                 c.execute_batch(sql).map_err(e)?;
             }

@@ -1,13 +1,14 @@
-import { Banknote, BookOpenText, Building2, CalendarCheck, ChartNoAxesColumn, Check, ChevronsUpDown, Coins, Download, FileDown, Files, History, House, Inbox as InboxIcon, ListChecks, Plus, ReceiptText, Search, Settings as Gear, TrendingDown, TrendingUp, Upload, Users, X, CircleHelp, MessageSquareText } from 'lucide-react'
+import { Banknote, BookOpenText, Bot, Building2, CalendarCheck, ChartNoAxesColumn, Check, ChevronsUpDown, Coins, Download, FileDown, Files, History, House, Inbox as InboxIcon, ListChecks, Plus, ReceiptText, Search, Settings as Gear, Sparkles, TrendingDown, TrendingUp, Upload, Users, X, CircleHelp, MessageSquareText } from 'lucide-react'
 import { StrictMode, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { AppContext, errText, isTyping, useApp, useKeys, type Account, type Ask, type Ctx, type Tax, type ToastOpts } from './app'
 import { date, eur, plural, today, type Period } from './fmt'
-import { call, companyId, DEVICE, init, keyLabel, mod, reveal, setCompanyId, SHOW_FILE, start, toB64, viewReady, type Found, type Json } from './host'
+import { call, companyId, DEVICE, init, keyLabel, mod, pickFolder, reveal, setCompanyId, SHOW_FILE, start, toB64, viewReady, type Found, type Json } from './host'
 import './styles.css'
 import { Button, DateInput, Field, giveBack, IconButton, Logo, Modal } from './ui'
 import { Bank, ImportDialog, Tasks } from './views/Bank'
 import { Cash } from './views/Cash'
+import { Chat } from './views/Chat'
 import { Closing } from './views/Closing'
 import { Assets, Audit, Journal } from './views/Books'
 import { Contacts } from './views/Contacts'
@@ -24,12 +25,17 @@ import { checkCrash, Guard, openReport, ReportDialog, seenView, watchFaults } fr
 import { Start } from './views/Start'
 import { HelpDialog, openHelp, searchFaq } from './help'
 import { Umstieg } from './views/Umstieg'
+import { Vorschlaege } from './views/Vorschlaege'
 import { checkDaily, UpdateAsk, UpdateDialog } from './update'
 import { VaultNote } from './views/Vault'
 
-const VIEWS: Record<string, () => React.ReactNode> = { home: Home, inbox: Inbox, tasks: Tasks, bank: Bank, docs: Documents, doc: DocumentPage, invoices: Invoices, invoice: InvoicePage, contacts: Contacts, journal: Journal, reports: Reports, export: Export, assets: Assets, audit: Audit, settings: Settings, cash: Cash, closing: Closing, pay: Pay, plan: Plan, recurring: Recurring, umstieg: Umstieg }
+const VIEWS: Record<string, () => React.ReactNode> = { home: Home, inbox: Inbox, tasks: Tasks, bank: Bank, docs: Documents, doc: DocumentPage, invoices: Invoices, invoice: InvoicePage, contacts: Contacts, journal: Journal, reports: Reports, export: Export, assets: Assets, audit: Audit, settings: Settings, cash: Cash, closing: Closing, pay: Pay, plan: Plan, recurring: Recurring, umstieg: Umstieg, vorschlaege: Vorschlaege, chat: Chat }
 const NAV: [string, string, typeof House][] = [['home', 'Übersicht', House], ['inbox', 'Belegeingang', InboxIcon], ['tasks', 'Aufgaben', ListChecks], ['bank', 'Bank', Banknote], ['docs', 'Belege', Files], ['invoices', 'Rechnungen', ReceiptText], ['contacts', 'Kontakte', Users], ['journal', 'Buchungen', BookOpenText], ['reports', 'Auswertungen', ChartNoAxesColumn]]
 const NAV2: [string, string, typeof House][] = [['cash', 'Kasse', Coins], ['plan', 'Planung', TrendingUp], ['closing', 'Monatsabschluss', CalendarCheck], ['export', 'Export', FileDown], ['assets', 'Anlagen', TrendingDown], ['audit', 'Protokoll', History], ['settings', 'Einstellungen', Gear]]
+/** Steht nur in der Leiste, solange Vorschläge warten oder offen sind */
+const PROPOSALS: [string, string, typeof House] = ['vorschlaege', 'Vorschläge', Sparkles]
+/** Steht nur in der Leiste, wenn ein AI-Anbieter gewählt ist */
+const CHAT: [string, string, typeof House] = ['chat', 'AI-Chat', Bot]
 const PARENT: Record<string, string> = { doc: 'docs', invoice: 'invoices', recurring: 'invoices', pay: 'bank', umstieg: 'settings' }
 
 function CompanyMenu() {
@@ -64,7 +70,7 @@ function CompanyMenu() {
 const KIND: Record<string, string> = { beleg: 'Beleg', zahlung: 'Zahlung', kontakt: 'Kontakt', rechnung: 'Rechnung', konto: 'Konto', buchung: 'Buchung', aktion: 'Aktion', bereich: 'Gehe zu', hilfe: 'Hilfe' }
 
 function Palette({ onClose, help }: { onClose: () => void; help: () => void }) {
-  const { go, openImport, newCompany, setPeriod } = useApp()
+  const { go, openImport, newCompany, setPeriod, uploadFolder } = useApp()
   const [q, setQ] = useState('')
   const [hits, setHits] = useState<Json[]>([])
   const [i, setI] = useState(0)
@@ -78,9 +84,10 @@ function Palette({ onClose, help }: { onClose: () => void; help: () => void }) {
     { title: 'Lieferantenrechnungen bezahlen', run: () => go('pay') }, { title: 'Wiederkehrende Rechnung anlegen', run: () => go('recurring', { new: true }) }, { title: 'Kasse zählen', run: () => go('cash', { count: true }) }, { title: 'Sicherung einrichten oder prüfen', run: () => go('settings', { tab: 'daten' }) },
     { title: 'Neuer Kontakt', run: () => go('contacts', { new: true }) }, { title: 'Buchung von Hand', run: () => go('journal', { manual: true }) }, { title: 'Zeitraum festschreiben', run: () => go('journal', { lock: true }) },
     ...([['euer', 'EÜR'], ['bwa', 'BWA'], ['susa', 'Summen- und Saldenliste'], ['ustva', 'Umsatzsteuer-Voranmeldung'], ['op', 'Offene Posten'], ['zm', 'Zusammenfassende Meldung']] as const).map(([id, l]) => ({ title: l, run: () => go('reports', { id }) })),
+    { title: 'Ganzen Ordner mit Belegen einlesen', run: uploadFolder }, { title: 'Vorschläge der AI prüfen', run: () => go('vorschlaege') }, { title: 'AI-Chat öffnen', run: () => go('chat') }, { title: 'AI-Zugriff einrichten', run: () => go('settings', { tab: 'ai' }) },
     { title: 'Umstieg: Daten aus einem anderen Programm übernehmen', run: () => go('umstieg') }, { title: 'Hilfe und häufige Fragen', run: () => openHelp() },
     { title: 'Neue Firma', run: newCompany }, { title: 'Tastaturkürzel anzeigen', run: help }, { title: 'Fehler melden', run: () => openReport('fehler') }, { title: 'Idee vorschlagen', run: () => openReport('idee') },
-  ], [go, openImport, newCompany, help])
+  ], [go, openImport, newCompany, uploadFolder, help])
   useEffect(() => {
     let live = true
     const t = setTimeout(() => { if (q.trim().length > 1) call('search', { q }).then((r) => live && setHits(r), () => live && setHits([])); else setHits([]) }, 120)
@@ -140,7 +147,7 @@ function AskDialog({ a, done }: { a: Ask; done: (r: false | string) => void }) {
   latest.current = d
   // Ein ungültiges Datum bleibt rot stehen und bucht nichts
   const ok = () => { if (!a.date) return done('ok'); setTimeout(() => { if (!document.querySelector('.modal [aria-invalid=true]')) done(latest.current) }, 0) }
-  return <Modal title={a.title} onClose={() => done(false)} foot={<><Button onClick={() => done(false)}>Abbrechen</Button><Button kind={a.danger ? 'danger' : 'primary'} onClick={ok}>{a.ok}</Button></>}><p>{a.text}</p>{a.date !== undefined && <Field label="Buchungsdatum" hint={`Vorschlag: ${date(a.date)}`}>{(id) => <DateInput id={id} value={d} onCommit={setD} />}</Field>}</Modal>
+  return <Modal size={a.body ? 'big' : ''} title={a.title} onClose={() => done(false)} foot={<><Button onClick={() => done(false)}>Abbrechen</Button><Button kind={a.danger ? 'danger' : 'primary'} onClick={ok}>{a.ok}</Button></>}>{a.text && <p>{a.text}</p>}{a.body}{a.date !== undefined && <Field label="Buchungsdatum" hint={`Vorschlag: ${date(a.date)}`}>{(id) => <DateInput id={id} value={d} onCommit={setD} />}</Field>}</Modal>
 }
 
 interface Toast extends ToastOpts { id: number; text: string }
@@ -159,10 +166,10 @@ const lastMonth = (c?: Json): Period => {
 }
 
 /** Zeigt, welche Datei gelesen wird, und erklärt eine ungewöhnlich lange Wartezeit */
-function Reading({ n, of, name }: { n: number; of: number; name: string }) {
+function Reading({ n, of, name, stop }: { n: number; of: number; name: string; stop?: () => void }) {
   const [slow, setSlow] = useState(false)
   useEffect(() => { const t = setTimeout(() => setSlow(true), 5000); return () => clearTimeout(t) }, [])
-  return <div className="toast"><span className="spinner" /><span>Lese {name}{of > 1 && ` (${n} von ${of})`}{slow && '. Manchmal richtet dein ' + DEVICE + ' die Texterkennung erst ein, das kann eine Minute dauern. Du kannst weiterarbeiten.'}</span></div>
+  return <div className="toast"><span className="spinner" /><span>Lese {name}{of > 1 && ` (${n} von ${of})`}{slow && '. Manchmal richtet dein ' + DEVICE + ' die Texterkennung erst ein, das kann eine Minute dauern. Du kannst weiterarbeiten.'}</span>{stop && <button type="button" className="link" onClick={stop}>Anhalten</button>}</div>
 }
 
 /** Prüfskripte laufen je Laden des Fensters genau einmal */
@@ -186,7 +193,8 @@ function Shell({ boot, first }: { boot: Boot; first: { id: number; accounts: Acc
   const [topic, setTopic] = useState<string | undefined>()
   const [found, setFound] = useState<Found | null>(null)
   const [updated, setUpdated] = useState(false)
-  const [reading, setReading] = useState<{ n: number; of: number; name: string } | null>(null)
+  const [reading, setReading] = useState<{ n: number; of: number; name: string; stop?: () => void } | null>(null)
+  const stop = useRef(false)
   const [drag, setDrag] = useState(false)
   const seq = useRef(0)
   const viewRef = useRef(view)
@@ -236,21 +244,24 @@ function Shell({ boot, first }: { boot: Boot; first: { id: number; accounts: Acc
   const newCompany = useCallback(() => setOverlay('wizard'), [])
   const ask = useCallback((a: Ask) => new Promise<false | string>((done) => setQuestion({ a, done: (r) => { setQuestion(null); done(r) } })), [])
 
-  const upload = useCallback(async (files: File[]) => {
-    const bills = await Promise.all(files.map(isInvoice))
-    const stmt = files.find((f, i) => /\.(csv|xml|camt|txt)$/i.test(f.name) && !bills[i])
-    const docs = files.filter((f, i) => bills[i] || !/\.(csv|xml|camt|txt)$/i.test(f.name))
+  const ai = !!settings['ki:anbieter']
+  /** Liest Belege nacheinander ein. Ein ganzer Ordner lässt sich anhalten und sammelt seine Fehler in einem Hinweis. */
+  const intake = useCallback(async (docs: { name: string; send: (company: number) => Promise<Json> }[], folder: boolean) => {
     let firstId = 0, added = 0, dup = 0, dupId = 0, unread = 0
+    const failed: string[] = []
     // Alle Dateien gehören zu der Firma, in der sie abgelegt wurden
     const target = companyId()
+    stop.current = false
     for (const [i, f] of docs.entries()) {
-      setReading({ n: i + 1, of: docs.length, name: f.name })
+      if (folder && stop.current) break
+      setReading({ n: i + 1, of: docs.length, name: f.name, stop: folder ? () => { stop.current = true } : undefined })
       try {
-        const r = await call('doc.import', { company: target, name: f.name, b64: await toB64(f) })
+        const r = await f.send(target)
         if (r.duplicate) { dup++; dupId = r.id } else { added++; firstId ||= r.id; if (r.unread) unread++ }
-      } catch (e) { toast(errText(e), { error: true }) }
+      } catch (e) { if (folder) failed.push(f.name); else toast(errText(e), { error: true }) }
     }
     setReading(null)
+    if (failed.length) toast(`${plural(failed.length, 'Datei ließ', 'Dateien ließen')} sich nicht lesen: ${failed.slice(0, 3).join(', ')}${failed.length > 3 ? ` und ${failed.length - 3} weitere` : ''}.`, { error: true })
     if (companyId() !== target) {
       if (added) toast(`${plural(added, 'Beleg liegt', 'Belege liegen')} in der vorigen Firma im Belegeingang.`)
       return
@@ -259,12 +270,28 @@ function Shell({ boot, first }: { boot: Boot; first: { id: number; accounts: Acc
       bump()
       if (added) {
         if (unread) toast(`${plural(unread, 'Beleg ist', 'Belege sind')} gespeichert, aber nicht ganz gelesen. Im Belegeingang startest du das Lesen noch einmal.`, { error: true })
-        if (added > unread || dup) toast(`${added > unread ? `${plural(added - unread, 'Beleg gelesen', 'Belege gelesen')}.` : ''}${dup ? ` ${dup} ${dup === 1 ? 'war' : 'waren'} schon da.` : ''}`)
+        if (added > unread || dup) toast(`${added > unread ? `${plural(added - unread, 'Beleg gelesen', 'Belege gelesen')}.` : ''}${dup ? ` ${dup} ${dup === 1 ? 'war' : 'waren'} schon da.` : ''}`, ai && added > unread ? { action: { label: 'Konten von AI vorschlagen lassen', run: () => go('inbox', { id: firstId, ki: 1 }) } } : {})
         go('inbox', { id: firstId })
       } else toast(dup === 1 ? 'Diesen Beleg gibt es schon.' : 'Diese Belege gibt es schon.', { action: { label: 'Öffnen', run: () => go('doc', { id: dupId }) } })
     }
+  }, [bump, go, toast, ai])
+  const upload = useCallback(async (files: File[]) => {
+    const bills = await Promise.all(files.map(isInvoice))
+    const stmt = files.find((f, i) => /\.(csv|xml|camt|txt)$/i.test(f.name) && !bills[i])
+    const docs = files.filter((f, i) => bills[i] || !/\.(csv|xml|camt|txt)$/i.test(f.name))
+    await intake(docs.map((f) => ({ name: f.name, send: async (company) => call('doc.import', { company, name: f.name, b64: await toB64(f) }) })), false)
     if (stmt) setImporting({ file: stmt })
-  }, [bump, go, toast])
+  }, [intake])
+  const uploadFolder = useCallback(async () => {
+    try {
+      const path = await pickFolder()
+      if (!path) return
+      const { files, more } = await call<{ files: string[]; more: boolean }>('ordner.liste', { path })
+      if (!files.length) return toast('In diesem Ordner liegen keine Belege. Ich lese PDF, XML, JPG, PNG, HEIC und TIFF.')
+      if (more && !(await ask({ title: 'Sehr viele Dateien', text: 'Ich lese die ersten 500 Belege aus diesem Ordner. Lege den Rest danach in einen eigenen Ordner.', ok: '500 einlesen' }))) return
+      await intake(files.map((name) => ({ name: name.split('/').pop()!, send: (company) => call('ordner.beleg', { company, path, name }) })), true)
+    } catch (e) { toast(errText(e), { error: true }) }
+  }, [intake, ask, toast])
 
   // Belegordner und wiederkehrende Rechnungen arbeiten im Hintergrund und melden sich so
   useEffect(() => {
@@ -338,10 +365,10 @@ function Shell({ boot, first }: { boot: Boot; first: { id: number; accounts: Acc
     runTest()
   }, [toast])
 
-  const ctx: Ctx = { company, companies, settings, setSetting, accounts, taxes: boot.lists.taxes as Tax[], checks: boot.lists.checks, counts, vault, period, setPeriod, view, params, go, bump, tick, toast, ask, switchCompany, upload, openImport, newCompany }
+  const ctx: Ctx = { company, companies, settings, setSetting, accounts, taxes: boot.lists.taxes as Tax[], checks: boot.lists.checks, counts, vault, period, setPeriod, view, params, go, bump, tick, toast, ask, switchCompany, upload, uploadFolder, openImport, newCompany }
   const View = VIEWS[view] ?? Home
   const item = ([id, label, Icon]: (typeof NAV)[number], n?: number) => {
-    const c = id === 'inbox' ? counts.documents : id === 'tasks' ? counts.transactions : 0
+    const c = id === 'inbox' ? counts.documents : id === 'tasks' ? counts.transactions : id === 'vorschlaege' ? counts.proposals : 0
     const on = (PARENT[view] ?? view) === id
     return <button key={id} type="button" className={on ? 'on' : ''} aria-current={on ? 'page' : undefined} aria-label={c > 0 ? `${label}, ${c} offen` : undefined} title={n ? keyLabel(`⌘${n}`) : id === 'settings' ? keyLabel('⌘,') : undefined} onClick={() => go(id)}><Icon size={17} /><span>{label}</span>{c > 0 && <b>{c}</b>}</button>
   }
@@ -352,7 +379,7 @@ function Shell({ boot, first }: { boot: Boot; first: { id: number; accounts: Acc
           <div className="drag" data-tauri-drag-region />
           <CompanyMenu />
           <button type="button" className="find" onClick={() => setOverlay('palette')}><Search size={15} /><span>Suchen</span><kbd>{keyLabel('⌘K')}</kbd></button>
-          <nav aria-label="Bereiche">{NAV.map((n, i) => item(n, i + 1))}<hr />{NAV2.map((n) => item(n))}</nav>
+          <nav aria-label="Bereiche">{NAV.map((n, i) => item(n, i + 1))}{(counts.proposals > 0 || view === 'vorschlaege') && item(PROPOSALS)}{(!!settings['ki:anbieter'] || view === 'chat') && item(CHAT)}<hr />{NAV2.map((n) => item(n))}</nav>
           <i className="grow" />
           {company.is_demo === 1 ? <DemoNote /> : <NextStep />}
           <VaultNote />

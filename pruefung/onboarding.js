@@ -45,6 +45,8 @@ await step('Erster Beleg', async () => {
   await wait(() => $('.doc-form') && $('.coach'), 'Belegeingang mit Anleitung', 60000); check($$('.coach li').length === 3, 'Der erste Beleg ist offen, drei Schritte erklären ihn')
   const cols = $('.split.inbox'), side = $('aside'), low = $('.next-step').getBoundingClientRect().bottom
   check(cols.scrollWidth <= cols.clientWidth && side.scrollHeight <= side.clientHeight && low <= innerHeight, `Alles passt ins Fenster (${innerWidth}×${innerHeight}: Spalten ${cols.scrollWidth} von ${cols.clientWidth}, Leiste ${side.scrollHeight} von ${side.clientHeight})`)
+  // Die Leiste lädt ihren Stand getrennt vom Beleg nach
+  await wait(() => /Erste Schritte, 3 von 7/.test($('.next-step').textContent), 'Neuer Stand in der Seitenleiste')
   check(/Erste Schritte, 3 von 7/.test($('.next-step').textContent) && /Beleg buchen/.test($('.next-step').textContent), 'Seitenleiste nennt den nächsten Schritt')
   await sleep(500); await click('Buchen', '.doc-form'); await wait(() => /Geschafft/.test($('main').textContent), 'Erfolg'); check(!$('.coach'), 'Gebucht, die Anleitung ist weg'); check((await api('rule.list', { company: (await api('bootstrap')).companies[0].id })).length === 1, 'Lieferant ist gemerkt, wie der Text verspricht')
   await click('Weiter: Kontoauszug einlesen'); await wait(() => $('.setup .next'), 'Übersicht'); check(/CAMT\.053 oder CSV/.test($('.setup .next').textContent) && /4 von 7/.test($('.setup').textContent), 'Übersicht erklärt den Kontoauszug')

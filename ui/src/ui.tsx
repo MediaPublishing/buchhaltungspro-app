@@ -242,6 +242,8 @@ export function Modal({ title, children, onClose, foot, size = '' }: { title: st
     // Ohne Eingabe und Hauptknopf ist nichts vorausgewählt, die Tabulatortaste beginnt trotzdem im Fenster
     ;(first ?? ref.current)?.focus()
     const key = (e: KeyboardEvent) => {
+      // Liegt eine Rückfrage über diesem Fenster, gehören ihr die Tasten
+      if ([...document.querySelectorAll('.modal')].pop() !== ref.current) return
       if (e.key === 'Escape') { e.preventDefault(); close.current() }
       if (e.key === 'Enter' && mod(e)) { (document.activeElement as HTMLElement)?.blur(); setTimeout(() => ref.current?.querySelector<HTMLButtonElement>('.modal-foot .primary, .modal-foot .danger')?.click(), 30) }
       if (e.key === 'Tab') {

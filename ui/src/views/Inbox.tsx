@@ -1,4 +1,4 @@
-import { ArrowRight, CheckCheck, CircleAlert, Download, Inbox as InboxIcon, PartyPopper, Upload } from 'lucide-react'
+import { ArrowRight, CheckCheck, CircleAlert, Download, FolderInput, Inbox as InboxIcon, PartyPopper, Sparkles, Upload } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { errText, isTyping, useAction, useApp, useKeys, useLoad } from '../app'
 import { date, eur, plural } from '../fmt'
@@ -6,6 +6,7 @@ import { call, keyLabel, mod, reveal, saveFolder, SHOW_FILE, type Json } from '.
 import { Button, Empty, Loading, Page, rowProps, SearchInput, Segmented, Tag } from '../ui'
 import { DocForm, Preview, type DocHandle } from './Document'
 import { useSteps } from './Home'
+import { useKi } from './Ki'
 
 export function useSamples() {
   const { toast } = useApp()
@@ -25,6 +26,8 @@ export function UploadButton({ kind = 'primary' }: { kind?: 'primary' | 'plain' 
     <input ref={input} type="file" hidden multiple accept=".pdf,.xml,.jpg,.jpeg,.png,.heic,.heif,.tif,.tiff" onChange={(e) => { upload([...(e.target.files ?? [])]); e.target.value = '' }} />
   </>
 }
+
+export const FolderButton = () => { const { uploadFolder } = useApp(); return <Button icon={<FolderInput size={15} />} title="Liest alle Belege aus einem Ordner und seinen Unterordnern. Die Dateien bleiben dort liegen." onClick={uploadFolder}>Ordner einlesen</Button> }
 
 /** Erklärt den ersten Beleg, bis er gebucht ist */
 const Coach = ({ onClose }: { onClose: () => void }) => (
@@ -50,6 +53,10 @@ export function Inbox() {
   const side = useRef<HTMLDivElement>(null)
   const { run, busy } = useAction()
   const samples = useSamples()
+  const ki = useKi()
+  // Nach dem Einlesen eines Ordners führt der Hinweis mit diesem Wunsch hierher
+  const asked = useRef(!!params?.ki)
+  useEffect(() => { if (asked.current && ki.aktiv) { asked.current = false; ki.konten() } }, [])
 
   useEffect(() => { if (params?.id) setSel(params.id) }, [params?.id])
   useEffect(() => {
@@ -100,7 +107,7 @@ export function Inbox() {
 
   return (
     <Page wide title="Belegeingang" sub={list?.length ? `${plural(list.length, 'Beleg wartet', 'Belege warten')} auf deine Prüfung` : 'Alles geprüft'}
-      actions={<>{safe > 1 && <Button icon={<CheckCheck size={16} />} busy={busy} onClick={all} title="Bucht alle Belege, bei denen Felder und Konto sicher erkannt sind">{safe} sichere buchen</Button>}<UploadButton /></>}>
+      actions={<>{safe > 1 && <Button icon={<CheckCheck size={16} />} busy={busy} onClick={all} title="Bucht alle Belege, bei denen Felder und Konto sicher erkannt sind">{safe} sichere buchen</Button>}{ki.aktiv && !!list?.length && <Button className="eng" aria-label={ki.stand || 'AI fragen'} icon={<Sparkles size={15} />} busy={!!ki.stand} title="Lässt deinen AI-Anbieter Konten für die offenen Belege vorschlagen. Gebucht wird nichts." onClick={ki.konten}>{ki.stand || 'AI fragen'}</Button>}<FolderButton /><UploadButton /></>}>
       {!!list?.length && coach && <Coach onClose={() => setSetting('einweisung', 'fertig')} />}
       {!list ? <Loading error={error} /> : !list.length && booked && counts.setup.booked && guide?.next ? (
         <div className="dropzone"><Empty icon={<PartyPopper size={34} />} title="Geschafft, dein Beleg ist gebucht" action={<div className="row"><Button kind="primary" icon={<ArrowRight size={15} />} onClick={() => go('home')}>Weiter: {guide.next.title}</Button><UploadButton kind="plain" /></div>}>So funktioniert es mit jedem weiteren Beleg. Konto und Steuer merke ich mir für diesen Lieferanten.</Empty></div>

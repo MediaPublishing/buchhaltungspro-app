@@ -241,7 +241,7 @@ dependencies = [
 
 [[package]]
 name = "bp-core"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "argon2",
  "base64 0.22.1",
@@ -263,7 +263,7 @@ dependencies = [
 
 [[package]]
 name = "bp-recognition"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "base64 0.22.1",
  "bp-core",
@@ -304,20 +304,24 @@ dependencies = [
 
 [[package]]
 name = "buchhaltungspro"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "base64 0.22.1",
  "block2",
  "bp-core",
  "bp-recognition",
  "chrono",
+ "dirs",
  "flate2",
  "minisign",
  "objc2",
  "objc2-app-kit",
  "objc2-foundation",
  "objc2-web-kit",
+ "reqwest",
  "rusqlite",
+ "rustls",
+ "security-framework",
  "serde",
  "serde_json",
  "tar",

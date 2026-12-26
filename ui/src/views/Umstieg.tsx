@@ -4,6 +4,7 @@ import { errText, useAction, useApp, useLoad, type Account } from '../app'
 import { date, dateTime, eur, money, plural } from '../fmt'
 import { call, reveal, SHOW_FILE, toB64, type Json } from '../host'
 import { AccountPicker, Button, DateInput, Empty, Field, Loading, Page, Segmented, Select, Tag, Unchecked } from '../ui'
+import { SpaltenKnopf } from './Ki'
 
 /** Leer heißt: Die App erkennt an den Überschriften, was in der Datei steckt */
 type Kind = '' | 'kontakte' | 'posten' | 'buchungen' | 'anfangsbestaende'
@@ -86,6 +87,10 @@ export function Umstieg() {
   latest.current = load
   useEffect(() => { const h = (e: Event) => latest.current((e as CustomEvent).detail); window.addEventListener('bp-umstieg', h); return () => window.removeEventListener('bp-umstieg', h) }, [])
 
+  // Eine Tabelle, die schon ausgewählt ist, zum Beispiel aus einem Vorschlag
+  const given = useRef<File[] | undefined>(params?.files)
+  useEffect(() => { const l = given.current; given.current = undefined; if (l?.length) latest.current(l) }, [])
+
   const restart = () => { seq.current++; setQueue([]); setSkipped([]); setKind(''); setReading(false); setStep(0); setFile(null); setPv(null); setDone(null); setError(''); setO((x: Json) => ({ ...x, mapping: undefined, accounts: {}, labels: {}, skip: false, sheet: '' })) }
   const take = async () => {
     const r = await run(() => call('umstieg.import', { ...o, kind, name: file!.name, b64: file!.b64 }))
@@ -121,7 +126,7 @@ export function Umstieg() {
           {pv.about && <small>„{pv.about.title}“{pv.about.from && ` vom ${date(pv.about.from)} bis ${date(pv.about.to)}`}, Berater {pv.about.berater || 'ohne'}, Mandant {pv.about.mandant || 'ohne'}{pv.about.chart && `, ${pv.about.chart}`}</small>}
           {queue.length > 0 && <small>Danach {names(queue)}</small>}{skipped.length > 0 && <small>Keine Tabelle, bleibt liegen: {skipped.slice(0, 5).join(', ')}{skipped.length > 5 && ` und ${skipped.length - 5} weitere`}</small>}</section>
 
-        {step === 1 && <section className="card"><h2>Welche Spalte enthält was?</h2>
+        {step === 1 && <section className="card"><header className="card-head"><h2>Welche Spalte enthält was?</h2><SpaltenKnopf felder={pv.fields} kopf={pv.header} zeilen={pv.rows} onResult={(m) => change({ mapping: { ...pv.mapping, ...m } })} /></header>
           <p className="soft">Ich habe die Überschriften schon zugeordnet, soweit ich sie erkannt habe. Darunter steht je Feld ein Wert aus deiner Datei.</p>
           <div className="columns">{pv.fields.map(([k, l]: [string, string]) => { const i = pv.mapping[k]; return <Field key={k} label={l} hint={i == null ? undefined : `Beispiel: ${pv.rows.map((r: string[]) => r[i]).find(Boolean) ?? 'leer'}`}>{(id) => <Select id={id} value={i == null ? '' : String(i)} onChange={(v) => change({ mapping: { ...pv.mapping, [k]: v === '' ? null : +v } })} options={[['', 'nicht in der Datei'], ...pv.header.map((h: string, n: number) => [String(n), h || `Spalte ${n + 1}`] as [string, string])]} />}</Field> })}</div>
           {missing && <p className="notice" role="status"><CircleAlert size={15} />{pv.blocked}</p>}

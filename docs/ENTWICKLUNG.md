@@ -10,7 +10,7 @@ Buchhaltungspro läuft auf Mac (Apple Silicon, ab macOS 12) und Windows (64 Bit,
 |---|---|
 | `core/` | Rechenkern ohne Oberfläche: Konten, Steuern, Buchungen, Abgleich, Auswertungen, DATEV, PDF, Demo-Firma. Einziger Zugang: `App::call(methode, json)` |
 | `recognition/` | Texterkennung und Seitenbilder mit Bordmitteln: PDFKit und Vision auf dem Mac, Windows.Data.Pdf und Windows.Media.Ocr unter Windows (`win.rs`). PDF-Text liest dort `pdftext.rs` |
-| `src/` | Tauri-Hülle: Fenster, Dateidialoge, Prüfbilder, Links nach außen (`links.rs`), Updates (`update.rs`) |
+| `src/` | Tauri-Hülle: Fenster, Dateidialoge, Prüfbilder, Links nach außen (`links.rs`), Updates (`update.rs`), Start für die eigene AI-App (`mcp.rs`), Leitung und Schlüsselspeicher für AI-Anbieter (`netz.rs`, `tresor.rs`) |
 | `ui/` | Oberfläche in React und TypeScript. Nur `ui/src/host.ts` kennt die Hülle |
 | `hilfe/` | `hilfe.json` mit allen Hilfetexten und häufigen Fragen |
 | `pruefung/` | Skripte, die die laufende App bedienen |
@@ -39,6 +39,35 @@ Aus dem DATEV-Format liest der Import drei Kategorien: 21 (Buchungsstapel), 16 (
 **Lexware Office und sevDesk sind nur mit nachgebauten Dateien geprüft, nicht mit einem echten Export.** Alle Daten darin sind erfunden (`core/tests/umstieg.rs`, Tests mit `nachgebaut` im Namen). Belegt sind bei Lexware die Dateinamen im ZIP und die Überschriften der Kontaktvorlage, bei sevDesk nur Kategorie, Organisation, Kundennummer, das ausgeschriebene Land und eigene Zeilen für Ansprechpartner mit derselben Kundennummer. Weitere Spaltennamen von sevDesk erst eintragen, wenn ein echter Export vorliegt.
 
 Ältere Datenbanken stellt `core/src/db.rs` beim Öffnen um und legt vorher eine Kopie an. `recognition/tests/daten/` enthält Datenbanken, die 0.1.0 selbst geschrieben hat, dazu deren eigene Ausgaben. Der Generator `erzeugen.rs` läuft nur im alten Quellstand. Diese Dateien nie neu erzeugen, sonst prüft der Test nur noch sich selbst.
+
+## AI-Zugriff (MCP)
+
+Die AI-App startet das Programm mit dem Wort `mcp` und spricht mit ihm über Ein- und Ausgabe, eine JSON-Zeile je Nachricht. Es entsteht kein Fenster und kein Netzwerkanschluss.
+
+- `src/mcp.rs` startet den Zugang und baut die Zeilen zum Kopieren. Jeder Aufruf öffnet die Datenbank neu (`App::attach`) und baut sie nie um.
+- `core/src/mcp.rs` enthält Protokoll, Rechte und die acht Werkzeuge. Es führt nur diese Liste aus, nie `App::call`. Ein Werkzeug, das bucht, ändert oder festschreibt, gehört nicht hinein.
+- Die Rechte stehen je Firma in den Einstellungen (`mcp:<Firma>`), ohne Eintrag ist alles aus. Eine zurückgespielte Sicherung löscht sie.
+- Jeder Aufruf steht in `ai_access`, bevor die Antwort hinausgeht, auch jede Absage. Die Einträge nennen keine Inhalte und lassen sich nicht ändern.
+- `core/src/vorschlag.rs` verwahrt Vorschläge in `ai_proposals`. Vor dem Ablegen läuft die Buchung einmal zur Probe und wird zurückgerollt. Annehmen, Ablehnen und Zurücknehmen kann nur die Oberfläche.
+- Dateien vom Rechner nimmt der Zugang nur aus dem Belegordner, den der Mensch gewählt hat, sonst muss der Inhalt mitkommen.
+
+- Das Protokoll spricht zwei Fassungen: 2026-07-28 ohne Anmeldung, bei der jede Anfrage ihre Fassung in `_meta` nennt, und die ältere bis 2025-11-25 mit `initialize`. Die Rechte liest jeder Aufruf neu, ein ausgeschalteter Schalter gilt also auch für eine stehende Verbindung.
+- Jedes Werkzeug nennt alle vier Annotationen. Sie sind nur Hinweise für die AI-App, erlaubt wird allein über die Rechte.
+
+Die Schritte zum Verbinden stehen in `steps` (`src/mcp.rs`) und folgen der Dokumentation der Hersteller, Stand 25.12.2026. Eine neue App kommt erst dazu, wenn ihr Weg belegt ist. Für Windows ist der Speicherort nur bei Claude Desktop belegt, sonst nennt die App keinen.
+
+### AI-Anbieter
+
+Alles steht hinter einem Schalter, der von Haus aus aus ist. Die Angaben zu Adressen, Kopfzeilen, Feldern und Fehlern stammen aus der Dokumentation der Anbieter, Stand 25.12.2026.
+
+- `core/src/anbieter.rs` kennt die Eigenheiten von OpenAI, Claude, Gemini und Grok: Anfrage bauen, Antwort auspacken, Modell-Liste, Fehlergründe. Es verbindet sich nie selbst. `Zugang` hat bisher nur den Fall `Schluessel`, eine zweite Anmeldeart wäre ein weiterer Fall.
+- `core/src/ki.rs` entscheidet. `App::fragen` ist der einzige Weg hinaus: Zustimmung für Firma, Anbieter und Zweck, dann Schlüssel, dann Protokoll, dann Senden. Die Vorschau baut die Daten mit denselben Funktionen wie die Anfrage.
+- Antworten kommen in einem festen Schema. Alles darüber hinaus zählt nicht, und mehr als ein Vorschlag in `ai_proposals` wird nie daraus. Der Chat wählt Werkzeuge über ein Feld dieses Schemas. Seine Leseergebnisse gehen erst hinaus, wenn der Mensch sie freigibt.
+- `src/netz.rs` sendet ohne Umleitungen, ohne Kennung der App und ohne Wiederholung. Prüfungen (`--script`, `--screenshot`) erreichen nie das Internet, nur einen Dienst unter `BP_PRUEF_AI=http://127.0.0.1:<Port>`.
+- `src/tresor.rs` und `src/tresor_win.rs` legen Schlüssel im Schlüsselbund oder in der Anmeldeinformationsverwaltung ab, Dienst `app.buchhaltungspro.desktop`. In der Datenbank steht nur, dass es einen gibt (`ki:da:<Anbieter>`). Prüfungen nehmen immer den Arbeitsspeicher.
+- Eine zurückgespielte Sicherung schaltet die AI aus und löscht alle Zustimmungen.
+
+Voreingestellte Modelle stehen in `Anbieter::standard`. Der Mensch kann jedes aus der Liste des Anbieters wählen oder eine Kennung eintragen.
 
 ## Hilfe
 
@@ -121,6 +150,8 @@ pruefung/lauf.sh umstieg-mehrere target/pruefung/umstieg2 --fresh # Mehrere Date
 pruefung/lauf.sh hilfe target/pruefung/hilfe                  # Hilfe je Bildschirm, Suche, Hinweise „nicht amtlich geprüft“
 pruefung/lauf.sh update target/pruefung/update                # Link zu GitHub, ohne Schlüssel keine Suche, kein toter Knopf
 pruefung/lauf.sh unlesbar target/pruefung/unlesbar            # Texterkennung fällt aus, Beleg bleibt und wird später gelesen
+pruefung/ai.sh target/pruefung/ai                             # AI-Zugriff mit nachgestellter AI-App, ruft danach ki.sh auf
+pruefung/ki.sh target/pruefung/ki                             # Alle vier AI-Anbieter, gespielt von einem lokalen Dienst
 pruefung/update-frage.sh target/pruefung/update-frage         # Zustimmung zur Suche, ein lokaler Server zählt die Anfragen
 pruefung/update-echt.sh target/pruefung/update-echt           # Nur Mac: richtig und falsch signiertes Update ganz einspielen
 pruefung/fertige-app.sh target/pruefung/fertig
@@ -140,9 +171,10 @@ Skripte laufen nur in der Entwicklungsfassung. Prüfbilder ohne `--data-dir` nut
 - Zur SEPA-Datei (pain.001.001.09): Beispieldateien gegen das Schema der Deutschen Kreditwirtschaft für die Fassungen 3.7 und 3.8 geprüft, mit der Spezifikation 3.9 verglichen, noch nicht bei einer Bank getestet. Vor dem ersten echten Lauf mit einer kleinen Überweisung testen.
 - Namen in der SEPA-Datei und im GiroCode wandelt `latin` in `core/src/sepa.rs` in lateinische Grundbuchstaben um. Gingen dabei Buchstaben verloren, gibt es keine Datei und keinen Code, sondern einen Hinweis auf den Kontakt oder die Firmendaten.
 - Fällt die Texterkennung aus, versucht `recognition/` es sechsmal über knapp acht Sekunden. Danach liegt der Beleg ungelesen im Eingang (`fields.unread`), `doc.reread` liest ihn neu. Auf dem Mac richtet das System sein Lesemodell für jedes neue Programm rund 45 Sekunden lang ein und legt es unter `~/Library/Caches` ab. In Messungen am 25.12.2026 missglückte das bei 12 GB freiem Platz (Platte zu 99 % voll) oft mit `CRImageReaderError error 1`. Danach scheiterte im selben Programm jeder Versuch, auch mit neuer Anfrage, älterer Fassung oder nach 45 Sekunden, und ein neuer Start half nicht immer. Mit 26 GB frei lief `cargo test` zweimal ohne diesen Fehler. Richteten sich im gemeinsamen Lauf von `pruefung/alle.sh` drei frisch gebaute Programme zugleich ein, kam er wieder: Einmal gelang der dritte Versuch, zweimal lag der Beleg ungelesen im Eingang. Die Ursache liegt in macOS und ist nicht geklärt. Tests mit echten Fotos (`recognition/tests/kernablauf.rs`, `seiten.rs`, `ausfall.rs`) können deshalb auf einem ausgelasteten Mac scheitern. Für Prüfungen lässt `BP_PRUEF_TEXTERKENNUNG=<Datei>` in der Entwicklungsfassung jedes Lesen scheitern, solange die Datei fehlt.
+- Die AI-Anbieter sind nur mit nachgestellten Antworten geprüft, noch nie mit einem echten Konto. Den Schlüsselbund und die Anmeldeinformationsverwaltung prüft `cargo test -p buchhaltungspro echter_speicher -- --ignored` mit einem erfundenen Eintrag, den es wieder entfernt. Nicht geprüft sind ganze Sitzungen mit echten AI-Apps.
 - Die Kasse ist ein Kassenbuch für eine offene Ladenkasse, keine Registrierkasse mit technischer Sicherheitseinrichtung.
 - Nicht enthalten: Bank-, ELSTER-, DATEV- und E-Mail-Verbindung, Lohn, Shop-Anbindung, Kostenstellen, mehrere Nutzer. Umsatzsteuer und EU-Meldung überträgst du selbst.
-- Updates sind mit einem Wegwerfschlüssel und einem lokalen Server geprüft, noch nicht mit einem echten Release. Das Einspielen unter Windows ist nicht geprüft.
+- Updates auf dem Mac sind mit einem echten Release geprüft. Unter Windows spielt `pruefung/windows_update.py` ein ganzes Update mit Wegwerfschlüsseln auf dem Prüfrechner durch.
 - Selbst gebaute Apps sind nur lokal signiert.
 - Das Windows-Programm ist nicht signiert, Windows warnt beim ersten Start. HEIC-Fotos brauchen dort die HEIF-Erweiterung aus dem Microsoft Store.
 - Für den Browser fehlen ein Serverteil, ein Ersatz für `recognition/` und eine passende `host.ts`.

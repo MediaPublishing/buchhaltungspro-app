@@ -68,6 +68,36 @@ Sind Updates eingerichtet, fragt die App beim ersten Start einmal, ob sie tägli
 
 Unter **Einstellungen › Sicherung und Daten** änderst du deine Antwort. **Jetzt suchen** geht dort jederzeit, egal wie du geantwortet hast. Steht dort, dass noch keine Updates eingerichtet sind, installierst du neue Versionen von Hand über die alte. Auch von 0.1.0 wechselst du von Hand, diese Version hatte noch keine Suche. Deine Daten bleiben dabei erhalten.
 
+## AI nutzen
+
+Ab Version 0.3.0. AI ist freiwillig und von Haus aus aus. Alles in Buchhaltungspro funktioniert auch ohne sie. Es gibt zwei Wege: einen AI-Anbieter direkt in der App oder deine eigene AI-App.
+
+Für den Anbieter brauchst du einen eigenen API-Schlüssel von OpenAI, Claude, Gemini oder Grok. Der Anbieter rechnet die Nutzung mit dir ab.
+
+1. Öffne **Einstellungen › AI-Zugriff** und wähle den Anbieter. Der Knopf dort öffnet die Seite, auf der du den Schlüssel anlegst. Bei Gemini braucht der Schlüssel eine aktive Abrechnung.
+2. Hinterlege den Schlüssel. Er liegt auf dem Mac im Schlüsselbund, unter Windows in der Anmeldeinformationsverwaltung.
+3. Klicke im Belegeingang auf **AI fragen**, beim Import einer Tabelle auf **AI ordnet zu** oder öffne links den **AI-Chat**.
+
+Vor dem ersten Senden siehst du den Empfänger und die Daten im Wortlaut. Ohne dein Ja geht nichts hinaus. Die Zustimmung gilt je Firma, Anbieter und Zweck, und du kannst sie widerrufen. Bilder und PDF-Dateien verlassen den Rechner dabei nicht, nur der gelesene Text.
+
+Die AI schlägt vor, du bestätigst unter **Vorschläge**. Ihre Antworten können falsch sein.
+
+Ein Abo wie Claude Pro oder ChatGPT Plus lässt sich hier in der App nicht nutzen. Verbinde dafür deine eigene AI-App.
+
+## Eigene AI-App verbinden
+
+Ab Version 0.3.0. MCP ist eine gemeinsame Sprache, über die eine AI-App andere Programme auf deinem Rechner benutzen kann. Die Verbindung läuft nur auf deinem Rechner und ist aus dem Netzwerk nicht erreichbar.
+
+1. Öffne **Einstellungen › AI-Zugriff** und erlaube **Lesen**, **Vorschlagen** oder beides. Die Freigabe gilt für die Firma, die gerade offen ist.
+2. Wähle deine AI-App und folge den Schritten, alles Nötige lässt sich dort kopieren. Es gibt sie für Claude Desktop, Claude Code, ChatGPT-Desktop, Codex, Antigravity, Gemini CLI und Grok Build. Für andere Apps stehen dort Programm und Argument.
+3. Starte die AI-App neu.
+
+ChatGPT im Browser und Grok im Browser oder in den Grok-Apps können sich nicht verbinden, weil sie kein Programm auf deinem Rechner starten.
+
+Was deine AI-App liest, schickt sie in der Regel an ihren Anbieter: Anthropic, OpenAI, Google oder xAI. Dazu gehören Namen, Beträge und oft IBAN und Adressen aus deinen Belegen. Kläre vorher, ob du das mit den Daten deiner Kunden und Lieferanten darfst.
+
+Buchen, ändern und festschreiben kann die AI-App nie. Ihre Vorschläge warten unter **Vorschläge** in der linken Leiste. Du bestätigst sie einzeln oder zusammen und nimmst sie unter **Erledigt** zurück, solange nichts festgeschrieben ist. Jeder Aufruf steht unter **Zugriffe**. Zum Trennen schaltest du beide Rechte aus.
+
 ## Hilfe in der App
 
 Das Fragezeichen oben rechts oder `F1` erklärt den Bildschirm, auf dem du gerade bist. Darunter durchsuchst du alle häufigen Fragen. Das geht ohne Internet.
@@ -97,11 +127,12 @@ In einer einzigen Datei auf deinem Rechner:
 - Mac: `~/Library/Application Support/app.buchhaltungspro.desktop/`
 - Windows: `%APPDATA%\app.buchhaltungspro.desktop\`
 
-Belege und Buchungen verlassen den Rechner nur, wenn du sie exportierst oder einen Cloud-Ordner für die Sicherung wählst. Nach Updates sucht die App nur, wenn du zugestimmt hast oder selbst auf **Jetzt suchen** klickst. GitHub sieht dabei deine Internetadresse, aber nichts aus deiner Buchhaltung. Eine Rückmeldung sendet sie erst, wenn du sie abschickst. Fehlerberichte ohne Nachfrage gibt es nur, wenn du sie in den Einstellungen einschaltest.
+Belege und Buchungen verlassen den Rechner nur, wenn du sie exportierst oder einen Cloud-Ordner für die Sicherung wählst. Auch an eine AI gehen Daten nur, wenn du dem Senden an einen Anbieter zustimmst oder deiner AI-App das Lesen erlaubst. Nach Updates sucht die App nur, wenn du zugestimmt hast oder selbst auf **Jetzt suchen** klickst. GitHub sieht dabei deine Internetadresse, aber nichts aus deiner Buchhaltung. Eine Rückmeldung sendet sie erst, wenn du sie abschickst. Fehlerberichte ohne Nachfrage gibt es nur, wenn du sie in den Einstellungen einschaltest.
 
 ## Was die App nicht kann
 
 - Bank, ELSTER, DATEV und E-Mail sind nicht direkt verbunden.
+- Die AI bucht nicht. Sie braucht deinen eigenen API-Schlüssel oder deine eigene AI-App.
 - Lohnabrechnung, Shop-Anbindung, Kostenstellen und mehrere Nutzer gibt es nicht.
 - Die Kasse ist ein Kassenbuch, keine Registrierkasse mit technischer Sicherheitseinrichtung.
 - DATEV-Datei, XRechnung und SEPA-Datei sind nicht amtlich geprüft. Teste die erste Datei jeder Art mit deiner Kanzlei, deinem Empfänger und deiner Bank.

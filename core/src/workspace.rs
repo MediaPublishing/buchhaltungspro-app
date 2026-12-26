@@ -432,7 +432,7 @@ fn count_tasks(c: &Connection, co: &Company) -> Res<(i64, i64)> {
 
 pub fn counts(c: &Connection, co: &Company) -> Res<Value> {
     let (d, t) = count_tasks(c, co)?;
-    Ok(json!({ "documents": d, "transactions": t, "setup": setup(c, co)? }))
+    Ok(json!({ "documents": d, "transactions": t, "proposals": crate::vorschlag::open_count(c, co)?, "setup": setup(c, co)? }))
 }
 
 /// Was eine neue Firma schon erledigt hat. Führt durch die ersten Schritte.

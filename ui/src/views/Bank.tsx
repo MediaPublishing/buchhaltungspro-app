@@ -4,6 +4,7 @@ import { errText, isTyping, useAction, useApp, useKeys, useLoad } from '../app'
 import { addDays, date, eur, iban, money, plural, today } from '../fmt'
 import { call, mod, toB64, type Json } from '../host'
 import { AccountPicker, Amount, Button, DateInput, Empty, Field, IconButton, Loading, Modal, MoneyInput, Page, rowProps, SearchInput, Segmented, Select, Tag, TaxSelect, TextInput } from '../ui'
+import { SpaltenKnopf } from './Ki'
 
 export function BankDialog({ bank, onClose, onSaved }: { bank?: Json; onClose: () => void; onSaved?: (id: number) => void }) {
   const { bump, toast } = useApp()
@@ -65,7 +66,7 @@ export function ImportDialog({ file, onClose }: { file?: File; onClose: () => vo
         </div>
         {pv.header && <details className="mapping" open={!pv.complete}><summary>Spalten zuordnen{pv.complete ? ' (automatisch erkannt)' : ''}</summary>
           <div className="grid4">{COLS.map(([k, l]) => <Field key={k} label={l}>{(id) => <Select id={id} value={pv.mapping[k] == null ? '' : String(pv.mapping[k])} onChange={(v) => remap(k, v)} options={[['', 'keine'], ...pv.header.map((h: string, i: number) => [String(i), h || `Spalte ${i + 1}`] as [string, string])]} />}</Field>)}</div>
-          <p className="soft">Beispielzeile: {pv.rows?.[0]?.join(' | ')}</p></details>}
+          <p className="soft">Beispielzeile: {pv.rows?.[0]?.join(' | ')}</p><SpaltenKnopf felder={COLS} kopf={pv.header} zeilen={pv.rows ?? []} onResult={(m) => run(async () => setPv(await call('tx.preview', { b64, mapping: { ...pv.mapping, ...m } })))} /></details>}
         {pv.unreadable > 0 && pv.complete && <p className="notice">{plural(pv.unreadable, 'Zeile ließ', 'Zeilen ließen')} sich nicht lesen und {pv.unreadable === 1 ? 'wird' : 'werden'} übersprungen, zum Beispiel Summenzeilen.</p>}
         {pv.pending > 0 && <p className="notice">{plural(pv.pending, 'vorgemerkter Umsatz wird', 'vorgemerkte Umsätze werden')} übersprungen.</p>}
         <table className="list compact"><thead><tr><th>Datum</th><th>Name</th><th>Verwendungszweck</th><th className="r">Betrag</th></tr></thead>

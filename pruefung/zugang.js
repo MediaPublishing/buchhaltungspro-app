@@ -30,6 +30,10 @@ for (const theme of ['light', 'dark']) await step('Rundgang ' + theme, async () 
   document.documentElement.dataset.theme = theme
   for (const v of VIEWS) { await nav(v); await sleep(250); look(v) }
   for (const b of $$('.filters [role=radio]')) { b.click(); await sleep(300); look('Einstellungen ' + b.textContent) }
+  // AI eingerichtet, mit einem Schlüssel nur im Arbeitsspeicher. Gesendet wird nichts.
+  const b0 = await inv('api', { method: 'bootstrap', params: {} }), company = +(b0.settings.company ?? b0.companies[0].id), ai = async (id) => { await inv('ki_schluessel', { anbieter: 'claude', schluessel: id && 'erfunden' }); await inv('api', { method: 'ki.waehlen', params: { company, anbieter: id } }); await inv('api', { method: 'mcp.rechte', params: { company, read: !!id, propose: !!id } }); window.dispatchEvent(new Event('bp-changed')); await sleep(400) }
+  await ai('claude'); await nav('Einstellungen'); await click('AI-Zugriff', '.filters'); await wait(() => $('.connect select') && $('.ki-anbieter'), 'AI-Zugriff'); look('AI-Zugriff eingerichtet')
+  await nav('AI-Chat'); look('AI-Chat'); await click('Welche Belege warten'); await wait(() => $('.modal .wortlaut'), 'Zustimmung'); look('Zustimmung'); await key('Escape'); await wait(() => !$('.modal'), 'zu'); await ai('')
   await nav('Kontakte'); $('.help-btn').click(); await wait(() => $('.help-dialog'), 'Hilfe'); look('Hilfe'); await type($('.help-dialog input'), 'rechnung'); look('Hilfe Suche'); await key('Escape'); await wait(() => !$('.modal'), 'zu')
   await nav('Einstellungen'); await click('Sicherung und Daten'); await click('Daten übernehmen'); await wait(() => title() === 'Umstieg', 'Umstieg'); look('Umstieg Datei')
   await drop([new File(['Firma;Kundennummer;Ort\nProbe Umstieg;10999;Ulm\n;10998;Bonn\n'], 'kontakte.csv')]); await wait(() => btn('Weiter zur Prüfung'), 'Spalten'); look('Umstieg Spalten')

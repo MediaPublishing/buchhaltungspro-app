@@ -35,6 +35,15 @@ export const diagnose = () => invoke<{ version: string; os_version: string; arch
 export const forgetCrash = () => invoke<void>('forget_crash')
 /** Öffnet eine feste Seite im Browser: Webseite, Mitmachen, Issues oder Versionen. Welche es gibt, steht in src/links.rs. */
 export const openPage = (page: string) => invoke<void>('open_page', { page })
+export interface AiApp { app: string; to: string; note: string; steps: { text: string; line?: string }[] }
+/** Programm, Argumente und je AI-App die Schritte zum Verbinden, siehe src/mcp.rs */
+export const mcpSetup = () => invoke<{ program: string; args: string[]; steps: AiApp[] }>('mcp_setup')
+/** Fragt den gewählten AI-Anbieter. Der Rechenkern lehnt ab, solange die Zustimmung fehlt. */
+export const ki = <T = Json>(was: 'modelle' | 'kategorien' | 'tabelle' | 'chat', params: Record<string, unknown>) =>
+  invoke<T>('ki', { was, params: { company, ...params } }).then((r) => { note(`ki.${was}`, true); return r }, (e) => { note(`ki.${was}`, false); throw e })
+/** Legt den Schlüssel in den Schlüsselspeicher des Systems, leer entfernt ihn. Auslesen kann ihn die Oberfläche nicht. */
+export const kiKey = (anbieter: string, schluessel: string) => invoke<boolean>('ki_schluessel', { anbieter, schluessel })
+export const KEYSTORE = isMac ? 'im Schlüsselbund deines Macs' : 'in der Anmeldeinformationsverwaltung von Windows'
 export interface UpdateStatus { ready: boolean; why: string; version: string; consent: 'offen' | 'ja' | 'nein'; last: string }
 export interface Found { version: string; current: string; notes: string }
 export const updateStatus = () => invoke<UpdateStatus>('update_status')

@@ -1,4 +1,4 @@
-//! Feste Adressen aus `adressen.json`. Die App öffnet und fragt nur, was sich daraus ergibt.
+//! Feste Adressen aus `adressen.json`, dazu die Seiten der AI-Anbieter für Schlüssel. Die App öffnet im Browser nur, was hier steht.
 //! Der Link zu den Issues braucht nur die Adresse bei GitHub. Die Suche nach Updates braucht zusätzlich den Schlüssel, siehe update.rs.
 use serde::Deserialize;
 use std::sync::OnceLock;
@@ -42,6 +42,11 @@ pub fn seite(name: &str) -> Result<String, String> {
         "" | "mitmachen" => Ok(format!("{}/{name}", adressen().webseite)),
         "issues" => github().map(|_| adressen().issues.clone()).ok_or_else(fehlt),
         "versionen" => github().map(|g| format!("{g}/releases")).ok_or_else(fehlt),
+        // Hier legt der Mensch bei seinem AI-Anbieter einen Schlüssel an
+        "schluessel-openai" => Ok("https://platform.openai.com/api-keys".into()),
+        "schluessel-claude" => Ok("https://platform.claude.com/keys/api-keys".into()),
+        "schluessel-gemini" => Ok("https://aistudio.google.com/apikey".into()),
+        "schluessel-grok" => Ok("https://console.x.ai/team/default/api-keys".into()),
         _ => Err("Diese Seite gibt es nicht.".into()),
     }
 }
@@ -75,6 +80,7 @@ mod tests {
         assert_eq!(updates().is_some(), !a.github.is_empty());
         assert!(updates().is_none_or(|u| !u.contains("/releases/latest/") && !u.contains(['?', '{'])), "Vorabversionen zählen mit, und die Adresse verrät nichts über dich");
         assert!(seite("mitmachen").unwrap().ends_with("/mitmachen"));
+        assert!(bp_core::anbieter::ALLE.iter().all(|a| seite(&format!("schluessel-{}", a.id())).is_ok_and(|u| u.starts_with("https://"))));
         assert!(seite("https://example.org").is_err());
     }
 }

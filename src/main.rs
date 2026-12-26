@@ -12,6 +12,9 @@ use tauri::{Manager, State, WebviewUrl, WebviewWindowBuilder};
 use tauri_plugin_dialog::DialogExt;
 
 mod links;
+mod mcp;
+mod netz;
+mod tresor;
 mod update;
 #[cfg(target_os = "macos")]
 mod snapshot;
@@ -55,6 +58,8 @@ struct Shell {
     args: Args,
     /// Sicherung, die der Mensch gerade im Dialog gewählt hat
     picked: Mutex<Option<PathBuf>>,
+    /// Leitung und Schlüsselspeicher für die AI in der App
+    ki: Arc<(netz::Netz, tresor::Bund)>,
 }
 
 impl Shell {
@@ -115,17 +120,29 @@ fn background(h: tauri::AppHandle, app: Arc<App>) {
     std::thread::spawn(move || {
         // Der Start gehört der Oberfläche
         std::thread::sleep(std::time::Duration::from_secs(20));
+        let tell = || {
+            if let Some(w) = h.get_webview_window("main") {
+                let _ = w.eval("window.dispatchEvent(new Event('bp-changed'))");
+            }
+        };
         loop {
             if app.housekeeping().unwrap_or(false) {
-                if let Some(w) = h.get_webview_window("main") {
-                    let _ = w.eval("window.dispatchEvent(new Event('bp-changed'))");
-                }
+                tell();
             }
             if app.vault_due() {
                 // Fehler stehen je Ziel in den Einstellungen der Sicherung und erscheinen in der Oberfläche
                 let _ = app.vault_run(false);
             }
-            std::thread::sleep(std::time::Duration::from_secs(60));
+            // Was die eigene AI-App übergibt, erscheint nach wenigen Sekunden
+            let mut seen = app.outside();
+            for _ in 0..12 {
+                std::thread::sleep(std::time::Duration::from_secs(5));
+                let now = app.outside();
+                if now != seen {
+                    seen = now;
+                    tell();
+                }
+            }
         }
     });
 }
@@ -317,6 +334,32 @@ fn open_page(sh: State<'_, Shell>, page: String) -> Result<(), String> {
     r.map(|_| ()).map_err(|e| e.to_string())
 }
 
+/// Fragt den gewählten AI-Anbieter. Ohne Zustimmung und Schlüssel endet der Aufruf im Rechenkern.
+#[tauri::command]
+async fn ki(sh: State<'_, Shell>, was: String, params: Value) -> Result<Value, String> {
+    let (app, k) = (sh.app()?, sh.ki.clone());
+    tauri::async_runtime::spawn_blocking(move || app.ki(&was, &params, &k.0, &k.1)).await.map_err(|_| "Programmfehler: Dieser Schritt hat nicht geklappt. Deine Daten sind unverändert.".to_string())?
+}
+
+/// Hinterlegt oder entfernt den Schlüssel eines Anbieters. Zurück kommt er nie.
+#[tauri::command]
+async fn ki_schluessel(sh: State<'_, Shell>, anbieter: String, schluessel: String) -> Result<bool, String> {
+    let (app, k) = (sh.app()?, sh.ki.clone());
+    let a = bp_core::anbieter::Anbieter::von(&anbieter).ok_or("Diesen Anbieter gibt es nicht.")?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let da = k.1.setzen(a, &schluessel)?;
+        app.ki_hinterlegt(a, da).map(|_| da)
+    })
+    .await
+    .map_err(|_| "Der Schlüssel ließ sich nicht hinterlegen.".to_string())?
+}
+
+/// Was die eigene AI-App braucht, um Buchhaltungspro zu starten
+#[tauri::command]
+fn mcp_setup(sh: State<'_, Shell>) -> Result<Value, String> {
+    mcp::setup(sh.args.data_dir.as_deref())
+}
+
 #[tauri::command]
 fn script_log(text: String) {
     println!("{text}");
@@ -343,15 +386,20 @@ fn shoot(w: tauri::WebviewWindow, path: PathBuf, wait_ms: u64) {
 
 fn main() {
     let args = parse_args();
+    if std::env::args().nth(1).as_deref() == Some(mcp::WORD) {
+        std::process::exit(mcp::run(args.data_dir));
+    }
     let quiet = args.screenshot.is_some();
+    // Prüfungen erreichen weder AI-Anbieter noch den Schlüsselspeicher des Systems
+    let pruefung = quiet || args.script.is_some();
     #[cfg(target_os = "macos")]
     let front = if quiet { snapshot::frontmost() } else { None };
     let run = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(update::Gefunden::default())
-        .manage(Shell { app: OnceLock::new(), args: args.clone(), picked: Mutex::new(None) })
-        .invoke_handler(tauri::generate_handler![init, api, save_file, save_folder, pick_folder, pick_backup, backup, restore, reveal, view_ready, script_log, diagnose, forget_crash, open_page, update::update_status, update::update_check, update::update_install, update::update_restart])
+        .manage(Shell { app: OnceLock::new(), args: args.clone(), picked: Mutex::new(None), ki: Arc::new((netz::Netz::neu(pruefung), tresor::Bund::neu(pruefung))) })
+        .invoke_handler(tauri::generate_handler![init, api, save_file, save_folder, pick_folder, pick_backup, backup, restore, reveal, view_ready, script_log, diagnose, forget_crash, open_page, mcp_setup, ki, ki_schluessel, update::update_status, update::update_check, update::update_install, update::update_restart])
         .setup(move |app| {
             #[cfg(target_os = "macos")]
             if quiet {

@@ -8,6 +8,7 @@ import { useSamples } from './Inbox'
 import { openReport } from '../report'
 import { VaultCard } from './Vault'
 import { UpdateCard } from '../update'
+import { AiAccess } from './Ai'
 
 export const SHORTCUTS: [string, [string, string][]][] = [
   ['Überall', [['⌘K', 'Suchen und springen'], ['⌘1 bis ⌘9', 'Bereich wechseln'], ['⌘O', 'Belege hochladen'], ['⌘I', 'Kontoauszug importieren'], ['⌘N', 'Neue Rechnung'], ['⌘,', 'Einstellungen'], ['⌘Z', 'Letzte Buchung zurücknehmen, solange der Hinweis zu sehen ist'], ['F1', 'Hilfe zum aktuellen Bildschirm'], ['?', 'Diese Übersicht']]],
@@ -79,7 +80,8 @@ function Data() {
     <section className="card"><h2>Umstieg von einem anderen Programm</h2><p>Übernimm Kontakte, Anfangsbestände, offene Posten und Buchungen aus CSV, Excel oder einem DATEV-Buchungsstapel. Du siehst vorher alles in einer Vorschau und kannst den Import zurücknehmen.</p><Button icon={<FolderInput size={15} />} onClick={() => go('umstieg')}>Daten übernehmen</Button></section>
     <section className="card"><h2>So gehen wir mit deinen Daten um</h2><ul className="facts">
       <li>Die Buchhaltung liegt in einer Datei auf diesem {DEVICE}. Es gibt kein Konto bei uns und keine Nutzungsstatistik.</li>
-      <li>Die Texterkennung läuft lokal. Ins Internet gehen nur die verschlüsselte Sicherung und Rückmeldungen, wenn du sie einschaltest oder abschickst, und die Suche nach Updates. Von selbst sucht die App nur, wenn du zugestimmt hast, und höchstens einmal am Tag. Das änderst du unten.</li>
+      <li>Die Texterkennung läuft lokal. Ohne AI gehen ins Internet nur die verschlüsselte Sicherung und Rückmeldungen, wenn du sie einschaltest oder abschickst, und die Suche nach Updates. Von selbst sucht die App nur, wenn du zugestimmt hast, und höchstens einmal am Tag. Das änderst du unten.</li>
+      <li>AI ist von Haus aus aus. Wählst du unter „AI-Zugriff“ einen Anbieter, gehen Daten erst an ihn, wenn du sie gesehen und zugestimmt hast. Verbindest du deine eigene AI-App, kann sie abrufen, was du freigibst, und schickt es in der Regel an ihren Anbieter.</li>
       <li>Sicherungen werden vor dem Ablegen verschlüsselt (XChaCha20-Poly1305, Schlüssel aus deinem Kennwort mit Argon2id).</li>
       <li>Buchungsbelege bewahrst du acht Jahre auf, Bücher und Abschlüsse zehn. Lösche deshalb alte Sicherungen nicht von Hand.</li>
     </ul><p className="soft">Das hilft dir bei der DSGVO, ersetzt aber weder dein Verzeichnis der Verarbeitungen noch den Vertrag mit deinem Cloud-Dienst.</p></section>
@@ -124,9 +126,9 @@ export function Settings() {
   const [tab, setTab] = useState<string>(params?.tab ?? 'firma')
   return (
     <Page title="Einstellungen" sub={company.name}>
-      <div className="filters"><Segmented label="Bereich" value={tab} onChange={setTab} options={[['firma', 'Firma'], ['konten', 'Kontenrahmen'], ['regeln', 'Gelernte Regeln'], ['links', 'Verbindungen'], ['look', 'Darstellung und Tastatur'], ['daten', 'Sicherung und Daten']]} /></div>
+      <div className="filters"><Segmented label="Bereich" value={tab} onChange={setTab} options={[['firma', 'Firma'], ['konten', 'Kontenrahmen'], ['regeln', 'Gelernte Regeln'], ['links', 'Verbindungen'], ['ai', 'AI-Zugriff'], ['look', 'Darstellung'], ['daten', 'Sicherung und Daten']]} /></div>
       <div className="settings">
-        {tab === 'firma' && <Company />}{tab === 'konten' && <Chart />}{tab === 'regeln' && <Rules />}{tab === 'look' && <Look />}{tab === 'daten' && <Data />}
+        {tab === 'firma' && <Company />}{tab === 'konten' && <Chart />}{tab === 'regeln' && <Rules />}{tab === 'ai' && <AiAccess />}{tab === 'look' && <Look />}{tab === 'daten' && <Data />}
         {tab === 'links' && <><InboxFolder /><ul className="links">{LINKS.map(([t, d]) => <li key={t}><Unplug size={18} /><div><b>{t}</b><small>{d}</small></div><Tag>noch nicht verbunden</Tag></li>)}</ul>
           <p className="soft note">Buchhaltungspro hilft dir beim Sortieren und Vorbereiten. Die App ist nicht nach GoBD zertifiziert und ersetzt keine Steuerberatung.</p></>}
       </div>

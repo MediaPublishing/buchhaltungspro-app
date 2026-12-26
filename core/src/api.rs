@@ -3,7 +3,7 @@
 use crate::{
     bank_import, cash, closing, datev, db::{self, params_of, Company, Res}, demo, documents, einvoice,
     extract::Recognizer,
-    girocode, inbox, invoices, matching, pdf, planning, posting::Split, recurring, reports, sepa, umstieg, vault, workspace as ws,
+    girocode, inbox, invoices, ki, matching, mcp, pdf, planning, posting::Split, recurring, reports, sepa, umstieg, vault, vorschlag, workspace as ws,
 };
 use base64::{engine::general_purpose::STANDARD as B64, Engine};
 use rusqlite::Connection;
@@ -65,6 +65,11 @@ impl App {
         Ok(App { conn: Mutex::new(db::open(path)?), rec, dir: path.and_then(|p| p.parent()).map(Path::to_path_buf), path: path.map(Path::to_path_buf), saving: Mutex::new(()) })
     }
 
+    /// Zugang für die AI-App neben der laufenden App. Baut nichts um und sichert nichts.
+    pub fn attach(path: &Path, rec: Box<dyn Recognizer>) -> Res<App> {
+        Ok(App { conn: Mutex::new(db::attach(path)?), rec, dir: None, path: None, saving: Mutex::new(()) })
+    }
+
     /// Legt beim allerersten Start die Demo-Firma an.
     pub fn seed_if_empty(&self) -> Res<()> {
         self.with(|c| if demo::is_empty(c)? { demo::seed(c, self.rec.as_ref(), "SKR03").map(|_| ()) } else { Ok(()) })
@@ -80,6 +85,11 @@ impl App {
             self.conn.clear_poison();
             c
         })
+    }
+
+    /// Merkt sich, ob der Schlüsselspeicher einen Schlüssel für diesen Anbieter hat. Den Schlüssel selbst bekommt die Datenbank nie.
+    pub fn ki_hinterlegt(&self, a: crate::anbieter::Anbieter, da: bool) -> Res<()> {
+        self.with(|c| ki::hinterlegt(c, a, da))
     }
 
     /// Vollständige Kopie der Datenbank in eine neue Datei
@@ -148,7 +158,7 @@ impl App {
         Ok(changed)
     }
 
-    fn import(&self, company: i64, name: &str, data: &[u8], direction: Option<&str>) -> Res<Value> {
+    pub(crate) fn import(&self, company: i64, name: &str, data: &[u8], direction: Option<&str>) -> Res<Value> {
         if data.len() > 40_000_000 {
             return Err("Die Datei ist größer als 40 MB.".into());
         }
@@ -199,11 +209,14 @@ impl App {
         if let Some(old) = &old {
             c.execute("VACUUM INTO ?", [old.display().to_string()]).map_err(db::e)?;
         }
-        // Ob die App von selbst nach Updates sucht, gilt für dieses Gerät. Eine Sicherung ändert die Antwort nicht und bringt keine mit.
-        let kept = db::rows(&c, "SELECT key, value FROM settings WHERE key GLOB 'updates_*'", &[])?;
+        // Ob die App von selbst nach Updates sucht und ob ein AI-Schlüssel hinterlegt ist, gilt für dieses Gerät. Eine Sicherung ändert das nicht und bringt nichts davon mit.
+        let kept = db::rows(&c, "SELECT key, value FROM settings WHERE key GLOB 'updates_*' OR key GLOB 'ki:da:*'", &[])?;
         db::restore(&mut c, &src)?;
         let t = c.transaction().map_err(db::e)?;
         db::exec(&t, "DELETE FROM settings WHERE key GLOB 'updates_*'", &[])?;
+        // Firmennummern können in der Sicherung für andere Firmen stehen. Der Zugriff für AI-Apps ist danach aus.
+        mcp::forget_rights(&t)?;
+        ki::vergessen(&t)?;
         for r in &kept {
             db::exec(&t, "INSERT INTO settings(key, value) VALUES(?,?)", params_of(&[&st(r, "key"), &st(r, "value")]))?;
         }
@@ -212,7 +225,7 @@ impl App {
     }
 
     /// Jeder Aufruf ist eine Transaktion: ganz oder gar nicht.
-    fn with<T>(&self, f: impl FnOnce(&Connection) -> Res<T>) -> Res<T> {
+    pub(crate) fn with<T>(&self, f: impl FnOnce(&Connection) -> Res<T>) -> Res<T> {
         let c = self.db();
         // Sofort zum Schreiben anmelden, dann wartet ein zweites Fenster, statt mitten im Vorgang zu scheitern
         c.execute_batch("BEGIN IMMEDIATE").map_err(db::e)?;
@@ -238,6 +251,12 @@ impl App {
             "doc.import" => return self.import(p["company"].as_i64().unwrap_or(0), st(p, "name"), &bytes(p)?, p["direction"].as_str()),
             "doc.reread" => return self.reread(p["company"].as_i64().unwrap_or(0), id(p)),
             "inbox.scan" => return self.scan_inbox(p["company"].as_i64().unwrap_or(0)),
+            // Ein ganzer Ordner geht Datei für Datei, damit die Oberfläche den Fortschritt zeigt. Die Originale bleiben liegen.
+            "ordner.liste" => return inbox::folder(Path::new(st(p, "path"))).map(|(files, more)| json!({ "files": files, "more": more })),
+            "ordner.beleg" => {
+                let (f, name) = inbox::pick(Path::new(st(p, "path")), st(p, "name"))?;
+                return self.import(p["company"].as_i64().unwrap_or(0), &name, &std::fs::read(f).map_err(|_| format!("„{name}“ ist nicht lesbar."))?, None);
+            }
             "umstieg.import" => return self.takeover(p),
             "vault.status" => return Ok(self.dir.as_deref().map(vault::status).unwrap_or(json!({ "active": false }))),
             // Prüfungen setzen BP_HOME, damit sie nie die echten Cloud-Ordner berühren
@@ -432,6 +451,20 @@ impl App {
             "cash.book" => json!({ "id": cash::book(c, co, p)? }),
             "cash.count" => cash::count(c, co, p)?,
             "closing" => closing::check(c, co, st(p, "month"))?,
+
+            "mcp.status" => mcp::status(c, co)?,
+            "mcp.rechte" => { mcp::set_rights(c, co, p["read"].as_bool(), p["propose"].as_bool())?; Value::Null }
+            "mcp.protokoll" => mcp::log_list(c, co, p["before"].as_i64().unwrap_or(i64::MAX))?,
+            "ki.status" => ki::status(c, co)?,
+            "ki.waehlen" => { ki::waehlen(c, p)?; Value::Null }
+            "ki.zustimmung" => { ki::zustimmen(c, co, p)?; Value::Null }
+            "ki.vorschau" => ki::vorschau(c, co, p)?,
+            "vorschlag.list" => vorschlag::list(c, co, p["open"] == true)?,
+            "vorschlag.annehmen" => vorschlag::accept(c, co, p)?,
+            "vorschlag.ablehnen" => vorschlag::reject(c, co, p)?,
+            "vorschlag.zurueck" => vorschlag::undo(c, co, p)?,
+            "vorschlag.eintragen" => vorschlag::into_document(c, co, id(p))?,
+            "vorschlag.tabelle" => { let (name, art, data) = vorschlag::table(c, co, id(p))?; let mut f = file(&name, &data); f["art"] = json!(art); f }
 
             "contact.list" => ws::contacts(c, co, st(p, "q"))?,
             "contact.save" => json!({ "id": ws::save_contact(c, co, p)? }),
