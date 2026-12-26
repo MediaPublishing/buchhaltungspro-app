@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'react'
 import { errText, useApp } from '../app'
 import { ki, type Json } from '../host'
 import { Button, Empty, Page } from '../ui'
-import { useKi, Wortlaut } from './Ki'
+import { AboHinweis, istGrenze, NAMEN, nutzung, useKi, Wortlaut } from './Ki'
 
 const BEREICH: Record<string, string> = { home: 'Übersicht', inbox: 'Belegeingang', tasks: 'Aufgaben', bank: 'Bank', docs: 'Belege', invoices: 'Rechnungen', contacts: 'Kontakte', journal: 'Buchungen', reports: 'Auswertungen', closing: 'Monatsabschluss', vorschlaege: 'Vorschläge' }
 const FRAGEN = ['Welche Belege warten noch auf mich?', 'Wofür habe ich diesen Monat am meisten ausgegeben?', 'Welche Rechnungen sind noch offen?']
@@ -47,9 +47,9 @@ export function Chat() {
     } catch (e) { set({ fehler: errText(e) }) }
   }
   const zeigen = (ja: boolean, frei = false) => weiter([...t.verlauf, ja ? t.wartet : { von: 'app', werkzeug: t.wartet!.werkzeug, titel: 'Nicht gesendet', ergebnis: { abgelehnt: 'Der Mensch möchte diese Daten nicht senden.' } }], frei || t.frei)
-  const name = ({ openai: 'OpenAI', claude: 'Claude', gemini: 'Gemini', grok: 'Grok' } as Record<string, string>)[settings['ki:anbieter']] ?? ''
+  const name = NAMEN[settings['ki:anbieter']] ?? ''
 
-  if (!k.aktiv) return <Page title="AI-Chat"><Empty icon={<Sparkles size={34} />} title="Die AI ist aus" action={<Button kind="primary" onClick={() => go('settings', { tab: 'ai' })}>AI einrichten</Button>}>Mit einem eigenen API-Schlüssel von OpenAI, Claude, Gemini oder Grok kannst du hier Fragen zu deiner Buchhaltung stellen.</Empty></Page>
+  if (!k.aktiv) return <Page title="AI-Chat"><Empty icon={<Sparkles size={34} />} title="Die AI ist aus" action={<Button kind="primary" onClick={() => go('settings', { tab: 'ai' })}>AI einrichten</Button>}>Mit deinem ChatGPT-Abo kannst du hier Fragen zu deiner Buchhaltung stellen. Es geht auch mit einem API-Schlüssel.</Empty></Page>
   return (
     <Page wide title="AI-Chat" sub={`Mit ${name}. Die AI kann nachsehen und vorschlagen, buchen kannst nur du.`} actions={t.verlauf.length > 0 && <Button onClick={() => { talks[id] = leer(); setT(talks[id]) }}>Neues Gespräch</Button>}>
       <div className="chat">
@@ -61,12 +61,13 @@ export function Chat() {
             <Wortlaut data={[t.wartet.ergebnis]} />
             <div className="row"><Button kind="primary" onClick={() => zeigen(true)}>Senden</Button><Button onClick={() => zeigen(true, true)}>Senden und hier nicht mehr fragen</Button><Button kind="ghost" onClick={() => zeigen(false)}>Nicht senden</Button></div></section>}
           {t.laeuft && <p className="chat-note" role="status"><span className="spinner" />{name} antwortet</p>}
-          {t.fehler && <div className="notice bad" role="alert"><span>{t.fehler}</span>{t.verlauf.length > 0 && !t.wartet && <Button onClick={() => weiter(t.verlauf, t.frei)}>Noch einmal</Button>}</div>}
+          {t.fehler && <div className="notice bad" role="alert"><span>{t.fehler}</span>{istGrenze(t.fehler) && <Button onClick={() => { nutzung().catch((e) => set({ fehler: errText(e) })) }}>Nutzung verwalten</Button>}{t.verlauf.length > 0 && !t.wartet &&<Button onClick={() => weiter(t.verlauf, t.frei)}>Noch einmal</Button>}</div>}
           <div ref={end} />
         </div>
         <form className="chat-in" onSubmit={(e) => { e.preventDefault(); senden(text) }}>
           <textarea rows={2} aria-label="Nachricht" placeholder={t.wartet ? 'Entscheide zuerst, ob die Daten gesendet werden dürfen.' : 'Frage zu deiner Buchhaltung'} disabled={!!t.wartet} value={text} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); senden(text) } }} />
           <Button kind="primary" icon={<Send size={15} />} disabled={!text.trim() || t.laeuft || !!t.wartet} onClick={() => senden(text)}>Senden</Button>
+          <AboHinweis />
         </form>
       </div>
     </Page>

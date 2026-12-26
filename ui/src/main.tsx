@@ -147,7 +147,7 @@ function AskDialog({ a, done }: { a: Ask; done: (r: false | string) => void }) {
   latest.current = d
   // Ein ungültiges Datum bleibt rot stehen und bucht nichts
   const ok = () => { if (!a.date) return done('ok'); setTimeout(() => { if (!document.querySelector('.modal [aria-invalid=true]')) done(latest.current) }, 0) }
-  return <Modal size={a.body ? 'big' : ''} title={a.title} onClose={() => done(false)} foot={<><Button onClick={() => done(false)}>Abbrechen</Button><Button kind={a.danger ? 'danger' : 'primary'} onClick={ok}>{a.ok}</Button></>}>{a.text && <p>{a.text}</p>}{a.body}{a.date !== undefined && <Field label="Buchungsdatum" hint={`Vorschlag: ${date(a.date)}`}>{(id) => <DateInput id={id} value={d} onCommit={setD} />}</Field>}</Modal>
+  return <Modal size={a.body ? 'big' : ''} title={a.title} onClose={() => done(false)} foot={<>{!a.nurOk && <Button onClick={() => done(false)}>Abbrechen</Button>}<Button kind={a.danger ? 'danger' : 'primary'} onClick={ok}>{a.ok}</Button></>}>{a.text && <p>{a.text}</p>}{a.body}{a.date !== undefined && <Field label="Buchungsdatum" hint={`Vorschlag: ${date(a.date)}`}>{(id) => <DateInput id={id} value={d} onCommit={setD} />}</Field>}</Modal>
 }
 
 interface Toast extends ToastOpts { id: number; text: string }

@@ -1,11 +1,11 @@
 //! Die Leitung zu den AI-Anbietern. Ob etwas hinausgehen darf, entscheidet core/src/ki.rs, bevor hier etwas ankommt.
 use bp_core::{
-    anbieter::Anfrage,
+    anbieter::{Anfrage, Strom},
     ki::{Antwort, Leitung, Stoerung},
 };
 use std::time::Duration;
 
-const VERBINDEN: Duration = Duration::from_secs(15);
+pub const VERBINDEN: Duration = Duration::from_secs(15);
 /// Große Modelle denken lange nach
 const ANTWORTEN: Duration = Duration::from_secs(180);
 const MAX_ANTWORT: usize = 4_000_000;
@@ -24,14 +24,25 @@ pub struct Netz {
 }
 
 impl Netz {
-    /// Eine Prüfung sendet nie etwas ins Internet, egal was sie anklickt.
+    /// Eine Prüfung sendet nie etwas ins Internet, egal was sie anklickt. Den nachgestellten Server kennen nur Entwicklungsfassungen.
     pub fn neu(pruefung: bool) -> Netz {
-        let ziel = match std::env::var("BP_PRUEF_AI") {
+        let lokal = if cfg!(debug_assertions) { std::env::var("BP_PRUEF_AI").ok() } else { None };
+        let ziel = match lokal {
             _ if !pruefung => Ziel::Internet,
-            Ok(b) if b.starts_with("http://127.0.0.1:") => Ziel::Lokal(b),
+            Some(b) if b.starts_with("http://127.0.0.1:") => Ziel::Lokal(b),
             _ => Ziel::Zu,
         };
         Netz { ziel, zeit: ANTWORTEN }
+    }
+
+    /// Dieselbe Leitung mit eigener Frist, zum Beispiel für die Anmeldung
+    pub fn mit_frist(self, zeit: Duration) -> Netz {
+        Netz { zeit, ..self }
+    }
+
+    #[cfg(test)]
+    pub fn lokal(ort: &str, zeit: Duration) -> Netz {
+        Netz { ziel: Ziel::Lokal(ort.into()), zeit }
     }
 
     async fn hol(&self, a: &Anfrage, ziel: &str) -> Result<Antwort, reqwest::Error> {
@@ -54,13 +65,22 @@ impl Netz {
         let kopf = |k: &str| r.headers().get(k).and_then(|v| v.to_str().ok()).and_then(|v| v.parse::<f64>().ok());
         let warten = kopf("retry-after-ms").map(|ms| ms / 1000.0).or_else(|| kopf("retry-after")).map(|s| s.ceil() as u64);
         let status = r.status().as_u16();
-        let mut inhalt = vec![];
-        while let Some(teil) = r.chunk().await? {
-            inhalt.extend_from_slice(&teil);
-            // Was länger ist, war nicht gefragt. Der Rest bleibt liegen, der Anfang ist kein gültiges JSON mehr.
-            if inhalt.len() > MAX_ANTWORT { break }
+        // Ein Fehler kommt auch bei einem Strom als gewöhnliche Antwort
+        let strom = a.strom && r.status().is_success();
+        let mut s = Strom::default();
+        loop {
+            let teil = match r.chunk().await {
+                Ok(Some(t)) => t,
+                Ok(None) => break,
+                // Reißt der Strom ab, fehlt sein letztes Ereignis. Das meldet der Rechenkern genauer als ein Netzfehler.
+                Err(e) if strom && !e.is_timeout() => break,
+                Err(e) => return Err(e),
+            };
+            let fertig = if strom { s.dazu(&teil) } else { s.roh.extend_from_slice(&teil); false };
+            // Was länger ist, war nicht gefragt. Der Rest bleibt liegen, der Anfang ist keine gültige Antwort.
+            if fertig || s.roh.len() > MAX_ANTWORT { break }
         }
-        Ok(Antwort { status, warten, inhalt: String::from_utf8_lossy(&inhalt).into_owned() })
+        Ok(Antwort { status, warten, inhalt: String::from_utf8_lossy(&s.roh).into_owned() })
     }
 }
 
@@ -112,7 +132,37 @@ mod tests {
     }
     fn frage_mit(ort: &str, inhalt: Option<&str>, zeit: Duration) -> Result<Antwort, Stoerung> {
         let n = Netz { ziel: Ziel::Lokal(ort.into()), zeit };
-        n.senden(&Anfrage { url: "https://api.example.org/v1/responses".into(), kopf: vec![("Authorization", "Bearer erfunden".into())], inhalt: inhalt.map(String::from) })
+        n.senden(&Anfrage { url: "https://api.example.org/v1/responses".into(), kopf: vec![("Authorization", "Bearer erfunden".into())], inhalt: inhalt.map(String::from), strom: false })
+    }
+
+    #[test]
+    fn strom_endet_mit_dem_letzten_ereignis() {
+        let frage = |ort: &str, zeit| Netz::lokal(ort, Duration::from_millis(zeit)).senden(&Anfrage { url: "https://api.example.org/v1/responses".into(), kopf: vec![], inhalt: Some("{}".into()), strom: true });
+        const FERTIG: &str = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: 999\r\n\r\ndata: {\"type\":\"response.created\"}\n\ndata: {\"type\":\"response.completed\"}\n\n";
+        // Der Server hält die Verbindung offen, die Antwort ist trotzdem sofort da
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let ort = format!("http://{}", l.local_addr().unwrap());
+        let h = std::thread::spawn(move || { let (mut s, _) = l.accept().unwrap(); let _ = s.read(&mut [0; 4096]); s.write_all(FERTIG.as_bytes()).unwrap(); std::thread::sleep(Duration::from_millis(900)); });
+        let r = frage(&ort, 700).ok().unwrap();
+        assert!(r.status == 200 && r.inhalt.ends_with("response.completed\"}\n\n"));
+        h.join().unwrap();
+        // Mittendrin abgerissen: Was da ist, kommt an, und der Rechenkern sieht, dass das Ende fehlt
+        let (ort, h) = server("HTTP/1.1 200 OK\r\nContent-Length: 999\r\n\r\ndata: {\"type\":\"response.created\"}\n\ndata: {\"type\":\"resp", 0);
+        assert!(frage(&ort, 700).ok().unwrap().inhalt.ends_with("\"resp"));
+        h.join().unwrap();
+        // Die Frist gilt für den ganzen Strom, auch wenn immer wieder etwas kommt
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let ort = format!("http://{}", l.local_addr().unwrap());
+        let h = std::thread::spawn(move || { let (mut s, _) = l.accept().unwrap(); let _ = s.read(&mut [0; 4096]); let _ = s.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 99999\r\n\r\n"); while s.write_all(b"data: {}\n\n").is_ok() { std::thread::sleep(Duration::from_millis(60)); } });
+        assert!(matches!(frage(&ort, 500), Err(Stoerung::Zeit)));
+        h.join().unwrap();
+        // Was größer ist als erlaubt, wird nicht zu Ende gelesen
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let ort = format!("http://{}", l.local_addr().unwrap());
+        let h = std::thread::spawn(move || { let (mut s, _) = l.accept().unwrap(); let _ = s.read(&mut [0; 4096]); let _ = s.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 99999999\r\n\r\n"); let viel = [b'x'; 65536]; while s.write_all(&viel).is_ok() {} });
+        let r = frage(&ort, 20_000).ok().unwrap();
+        assert!(r.inhalt.len() > MAX_ANTWORT && r.inhalt.len() < 2 * MAX_ANTWORT);
+        h.join().unwrap();
     }
 
     #[test]
@@ -141,6 +191,6 @@ mod tests {
         // Windows versucht eine abgelehnte Verbindung rund zwei Sekunden lang erneut, deshalb hier die Frist der App
         assert!(matches!(frage_mit("http://127.0.0.1:1", None, ANTWORTEN), Err(Stoerung::Netz)));
         // Eine Prüfung ohne nachgestellten Server erreicht niemanden
-        assert!(matches!(Netz { ziel: Ziel::Zu, zeit: VERBINDEN }.senden(&Anfrage { url: "https://api.example.org".into(), kopf: vec![], inhalt: None }), Err(Stoerung::Netz)));
+        assert!(matches!(Netz { ziel: Ziel::Zu, zeit: VERBINDEN }.senden(&Anfrage { url: "https://api.example.org".into(), kopf: vec![], inhalt: None, strom: false }), Err(Stoerung::Netz)));
     }
 }

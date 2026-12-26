@@ -1,5 +1,5 @@
 """Spielt eine AI-App: startet Buchhaltungspro mit „mcp“ und spricht über Ein- und Ausgabe. Sendet nichts ins Internet.
-Aufruf: ai-app.py <Programm> <Datenordner> zu|an|neu|wechsel
+Aufruf: ai-app.py <Programm oder Erweiterung .mcpb> <Datenordner> zu|an|neu|wechsel
 „neu“ und „wechsel“ sprechen die Fassung 2026-07-28 ohne Anmeldung, die anderen die ältere mit „initialize“.
 „wechsel“ bleibt verbunden, bis der Mensch den Zugriff ausschaltet, und prüft dann, dass sofort Schluss ist."""
 import base64
@@ -8,7 +8,9 @@ import pathlib
 import sqlite3
 import subprocess
 import sys
+import tempfile
 import time
+import zipfile
 
 programm, daten, art = sys.argv[1:4]
 modern = art in ("neu", "wechsel")
@@ -35,7 +37,24 @@ def pdf(zeilen):
     return base64.b64encode(aus).decode()
 
 
-p = subprocess.Popen([programm, "mcp", "--data-dir", daten], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+befehl = [programm, "mcp", "--data-dir", daten]
+if programm.endswith(".mcpb"):
+    # Wie Claude: auspacken, `${__dirname}` ersetzen, unter Windows „.exe“ ergänzen
+    ort = pathlib.Path(tempfile.mkdtemp())
+    with zipfile.ZipFile(programm) as z:
+        z.extractall(ort)
+        rechte = {i.filename: i.external_attr >> 16 & 0o777 for i in z.infolist()}
+    m = json.loads((ort / "manifest.json").read_text(encoding="utf-8"))
+    s = m["server"]
+    pruefe(m["manifest_version"] == "0.3" and all(m.get(k) for k in ("name", "version", "description")) and m["author"]["name"] and s["type"] == "binary", "Das Manifest nennt alle Pflichtangaben der Fassung 0.3")
+    befehl = [x.replace("${__dirname}", str(ort)) for x in (s["mcp_config"]["command"], *s["mcp_config"]["args"])]
+    datei = ort / (s["entry_point"] + (".exe" if sys.platform == "win32" else ""))
+    pruefe(datei.is_file() and rechte[datei.relative_to(ort).as_posix()] == 0o755 and len(rechte) == 2, "Im Paket liegt nur das Startprogramm")
+    datei.chmod(0o755)
+    # Unter Windows schreibt das Programm denselben Ordner mit umgekehrten Schrägstrichen
+    ordner = befehl[befehl.index("--data-dir") + 1] if "--data-dir" in befehl else ""
+    pruefe(ordner and pathlib.Path(ordner) == pathlib.Path(daten), "Es öffnet dieselbe Buchhaltung")
+p = subprocess.Popen(befehl, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
 nummer = 0
 
 

@@ -24,6 +24,8 @@ run unlesbar "$1/unlesbar" "$1/unlesbar.log" &
 wait
 # AI-Zugriff mit einer nachgestellten AI-App: aus, an, Vorschläge prüfen, wieder aus
 (bash pruefung/ai.sh "$1/ai" > "$1/ai.log" 2>&1; grep -E "FEHLER|Alle Teile" "$1/ai.log" | sed "s/^/ai: /") &
+# Das eigene AI-Abo: ChatGPT, OpenRouter, Umstieg aus 0.3.0 und die Erweiterung für Claude
+(bash pruefung/abo.sh "$1/abo" > "$1/abo.log" 2>&1; grep -E "FEHLER|Alle Wege" "$1/abo.log" | sed "s/^/abo: /") &
 # Zählt die Anfragen vor und nach der Antwort auf „Darf die App von selbst suchen?“
 (bash pruefung/update-frage.sh "$1/update-frage" > "$1/update-frage.log" 2>&1; grep -E "FEHLER|Alle Starte" "$1/update-frage.log" | sed "s/^/update-frage: /") &
 # Das ganze Einspielen gibt es nur auf dem Mac, unter Windows übernimmt es das Installationsprogramm
@@ -31,7 +33,7 @@ more=""
 if [ "$(uname)" = Darwin ]; then more=update-echt; bash pruefung/update-echt.sh "$1/update-echt" > "$1/update-echt.log" 2>&1; grep -E "FEHLER|ENDE" "$1/update-echt.log" | sed "s/^/update-echt: /"; fi
 wait
 bad=0
-for s in kernablauf neustart rest nachpruefung onboarding befunde steuerstatus zugang funktionen rueckmeldung umstieg umstieg-mehrere hilfe update unlesbar ai update-frage $more; do
+for s in kernablauf neustart rest nachpruefung onboarding befunde steuerstatus zugang funktionen rueckmeldung umstieg umstieg-mehrere hilfe update unlesbar ai abo update-frage $more; do
   { grep -q "ENDE ohne Fehler" "$1/$s.log" && ! grep -qE "FEHLER|ENDE mit" "$1/$s.log"; } || { echo "NICHT bestanden: $s"; tail -5 "$1/$s.log"; bad=1; }
 done
 exit $bad

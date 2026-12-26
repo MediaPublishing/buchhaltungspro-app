@@ -1,8 +1,8 @@
-//! AI-Zugriff von außen (MCP), Vorschläge und die vier Anbieter.
+//! AI-Zugriff von außen (MCP), Vorschläge und die Anbieter samt ChatGPT-Abo und OpenRouter.
 //! Alle Belege, Namen und Schlüssel sind erfunden. Keine Prüfung baut eine Verbindung auf.
 use base64::{engine::general_purpose::STANDARD as B64, Engine};
 use bp_core::{
-    anbieter::{Anbieter, Anfrage, Auftrag, Zugang, ALLE},
+    anbieter::{Anbieter, Anfrage, Auftrag, Strom, Zugang, ALLE},
     api::App,
     extract::{Analysis, PageImage, Recognizer, TextLine},
     ki::{self, Antwort, Leitung, Stoerung, Tresor, Zweck},
@@ -421,7 +421,7 @@ fn ganzer_ordner_ohne_ai() {
     assert!(t.try_call("ordner.liste", json!({ "path": "/gibt/es/nicht" })).is_err());
 }
 
-// ---- OpenAI, Claude, Gemini und Grok mit nachgestellten Antworten in der Form ihrer Dokumentation ----
+// ---- OpenAI, Claude, Gemini, Grok, OpenRouter und das ChatGPT-Abo mit nachgestellten Antworten in der Form ihrer Dokumentation ----
 
 type Post = Result<(u16, String), bool>;
 
@@ -432,7 +432,7 @@ struct Draht {
 }
 impl Leitung for Draht {
     fn senden(&self, a: &Anfrage) -> Result<Antwort, Stoerung> {
-        self.gesendet.borrow_mut().push(Anfrage { url: a.url.clone(), kopf: a.kopf.clone(), inhalt: a.inhalt.clone() });
+        self.gesendet.borrow_mut().push(Anfrage { url: a.url.clone(), kopf: a.kopf.clone(), inhalt: a.inhalt.clone(), strom: a.strom });
         let mut l = self.antworten.borrow_mut();
         let r = if l.len() > 1 { l.remove(0) } else { l[0].clone() };
         r.map(|(status, inhalt)| Antwort { status, warten: (status == 429).then_some(20), inhalt }).map_err(|zeit| if zeit { Stoerung::Zeit } else { Stoerung::Netz })
@@ -449,7 +449,7 @@ impl Draht {
     fn daten(&self, a: Anbieter, n: usize) -> Value {
         let l = self.gesendet.borrow();
         let v: Value = serde_json::from_str(l[n].inhalt.as_ref().unwrap()).unwrap();
-        let teil = match a { Anbieter::OpenAi | Anbieter::Grok => &v["input"][0]["content"][1], Anbieter::Claude => &v["messages"][0]["content"][1], Anbieter::Gemini => &v["input"][1] };
+        let teil = match a { Anbieter::OpenAi | Anbieter::Grok | Anbieter::OpenRouter => &v["input"][0]["content"][1], Anbieter::ChatGpt => &v["input"][0]["content"][0],Anbieter::Claude => &v["messages"][0]["content"][1], Anbieter::Gemini => &v["input"][1] };
         serde_json::from_str(teil["text"].as_str().unwrap()).unwrap()
     }
 }
@@ -458,10 +458,13 @@ const GEHEIM: &str = "erfundener-schluessel-4711";
 /// Nachgestellter Schlüsselspeicher. Der echte des Systems bleibt in Tests immer zu.
 struct Bund(Cell<usize>);
 impl Tresor for Bund {
-    fn lesen(&self, _: Anbieter) -> Result<Option<Zugang>, String> {
+    fn lesen(&self, a: Anbieter) -> Result<Option<Zugang>, String> {
         self.0.set(self.0.get() + 1);
-        Ok(Some(Zugang::Schluessel(GEHEIM.into())))
+        Ok(Some(zugang(a)))
     }
+}
+fn zugang(a: Anbieter) -> Zugang {
+    if a.abo() { Zugang::Abo(GEHEIM.into()) } else { Zugang::Schluessel(GEHEIM.into()) }
 }
 struct LeererBund;
 impl Tresor for LeererBund {
@@ -471,13 +474,22 @@ impl Tresor for LeererBund {
 /// Verpackt einen Antworttext so, wie der Anbieter ihn liefert, mit den Teilen davor, die nicht zählen
 fn huelle(a: Anbieter, text: &str) -> Value {
     match a {
-        Anbieter::OpenAi | Anbieter::Grok => json!({ "id": "resp_1", "status": "completed", "output": [{ "type": "reasoning", "summary": [] }, { "type": "message", "role": "assistant", "content": [{ "type": "output_text", "text": text }] }] }),
+        Anbieter::OpenAi | Anbieter::Grok | Anbieter::OpenRouter | Anbieter::ChatGpt => json!({ "id": "resp_1", "error": null, "status": "completed", "output": [{ "type": "reasoning", "summary": [] }, { "type": "message", "role": "assistant", "content": [{ "type": "output_text", "text": text }] }] }),
         Anbieter::Claude => json!({ "id": "msg_1", "type": "message", "stop_reason": "end_turn", "content": [{ "type": "thinking", "thinking": "" }, { "type": "text", "text": text }] }),
         Anbieter::Gemini => json!({ "id": "int_1", "status": "completed", "steps": [{ "type": "thought" }, { "type": "model_output", "content": [{ "type": "text", "text": text }] }] }),
     }
 }
 fn ok(a: Anbieter, v: Value) -> Post {
-    Ok((200, huelle(a, &v.to_string()).to_string()))
+    Ok((200, wortlaut(a, &huelle(a, &v.to_string()))))
+}
+/// So kommt die Hülle an: beim ChatGPT-Abo als Strom von Ereignissen, sonst als JSON
+fn wortlaut(a: Anbieter, h: &Value) -> String {
+    if a != Anbieter::ChatGpt { return h.to_string() }
+    let ende = format!("response.{}", h["status"].as_str().unwrap());
+    strom(&[json!({ "type": "response.created" }), json!({ "type": "response.output_text.delta", "delta": "{\"vorschlaege\":" }), json!({ "type": ende, "response": h })])
+}
+fn strom(l: &[Value]) -> String {
+    l.iter().map(|e| format!("event: {}\ndata: {e}\n\n", e["type"].as_str().unwrap())).collect()
 }
 fn sagt(a: Anbieter, v: Value) -> Draht {
     Draht::neu(vec![ok(a, v)])
@@ -488,6 +500,7 @@ impl T {
     fn anbieter(&self, a: Anbieter) {
         self.app.ki_hinterlegt(a, true).unwrap();
         self.call("ki.waehlen", json!({ "anbieter": a.id() }));
+        if a.standard().is_empty() { self.call("ki.waehlen", json!({ "fuer": a.id(), "modell": vorschlag(a) })); }
     }
     fn zustimmen(&self, a: Anbieter, zweck: &str, ja: bool) {
         self.call("ki.zustimmung", json!({ "anbieter": a.id(), "zweck": zweck, "ja": ja }));
@@ -498,7 +511,12 @@ impl T {
     }
 }
 
-/// Regeln, die bei allen vier gelten. Zahlengrenzen, Optionales und Verweise führen bei mindestens einem zu einem Fehler oder zählen still nicht.
+/// Das Modell, mit dem die Prüfungen fragen
+fn vorschlag(a: Anbieter) -> &'static str {
+    match a { Anbieter::OpenRouter => "anbieter/modell-1", Anbieter::ChatGpt => "gpt-abo-1", _ => a.standard() }
+}
+
+/// Regeln, die bei allen gelten. Zahlengrenzen, Optionales und Verweise führen bei mindestens einem zu einem Fehler oder zählen still nicht.
 fn einfaches_schema(s: &Value) {
     match s["type"].as_str().expect("jeder Teil nennt genau eine Art") {
         "object" => {
@@ -517,7 +535,6 @@ fn einfaches_schema(s: &Value) {
 
 #[test]
 fn anfragen_folgen_der_dokumentation() {
-    let z = Zugang::Schluessel(GEHEIM.into());
     for zweck in ["kategorien", "tabelle", "chat"] {
         einfaches_schema(&ki::schema(Zweck::von(zweck).unwrap()));
     }
@@ -528,8 +545,10 @@ fn anfragen_folgen_der_dokumentation() {
         (Anbieter::Claude, "https://api.anthropic.com/v1/messages", vec![bearer.clone(), ("anthropic-version", "2026-10-21".to_string())]),
         (Anbieter::Gemini, "https://generativelanguage.googleapis.com/v1beta/interactions", vec![("x-goog-api-key", GEHEIM.to_string()), ("Api-Revision", "2026-05-20".to_string())]),
         (Anbieter::Grok, "https://api.grok.com/v1/responses", vec![bearer.clone()]),
+        (Anbieter::OpenRouter, "https://openrouter.ai/api/v1/responses", vec![bearer.clone()]),
     ] {
-        let q = a.anfrage(&z, "modell-1", &Auftrag { anweisung: "Regeln", daten: "Daten".into(), schema: schema.clone() });
+        let q = a.anfrage(&zugang(a), "modell-1", &Auftrag { anweisung: "Regeln", daten: "Daten".into(), schema: schema.clone(), formfeld: true });
+        assert!(!q.strom);
         assert_eq!(q.url, url);
         assert!(kopf.iter().all(|k| q.kopf.contains(k)) && q.kopf.contains(&("Content-Type", "application/json".to_string())));
         let v: Value = serde_json::from_str(q.inhalt.as_ref().unwrap()).unwrap();
@@ -538,20 +557,126 @@ fn anfragen_folgen_der_dokumentation() {
         // Claude kennt kein Feld `store`, alle anderen speichern sonst mit
         assert_eq!(v["store"], if a == Anbieter::Claude { Value::Null } else { json!(false) });
         let (form, teile) = match a {
-            Anbieter::OpenAi | Anbieter::Grok => (v["text"]["format"].clone(), v["input"][0]["content"].clone()),
+            Anbieter::OpenAi | Anbieter::Grok | Anbieter::OpenRouter | Anbieter::ChatGpt => (v["text"]["format"].clone(), v["input"][0]["content"].clone()),
             Anbieter::Claude => (v["output_config"]["format"].clone(), v["messages"][0]["content"].clone()),
             Anbieter::Gemini => (v["response_format"].clone(), v["input"].clone()),
         };
         assert_eq!((&form["schema"], &teile[0]["text"], &teile[1]["text"]), (&schema, &json!("Regeln"), &json!("Daten")));
         match a {
-            Anbieter::OpenAi | Anbieter::Grok => assert_eq!((&form["type"], &form["strict"], form["name"].is_string(), &teile[0]["type"]), (&json!("json_schema"), &json!(true), true, &json!("input_text"))),
+            Anbieter::OpenAi | Anbieter::Grok | Anbieter::OpenRouter | Anbieter::ChatGpt => assert_eq!((&form["type"], &form["strict"], form["name"].is_string(), &teile[0]["type"]), (&json!("json_schema"), &json!(true), true, &json!("input_text"))),
             Anbieter::Claude => assert!(form["type"] == "json_schema" && v["max_tokens"].as_i64().unwrap() >= 4096 && ["temperature", "top_p", "top_k"].iter().all(|k| v[k].is_null())),
             Anbieter::Gemini => assert_eq!((&form["type"], &form["mime_type"]), (&json!("text"), &json!("application/json"))),
         }
+        // Nur OpenRouter leitet weiter, deshalb steht nur dort, an wen nicht
+        assert_eq!(v["provider"], if a == Anbieter::OpenRouter { json!({ "data_collection": "deny", "require_parameters": true }) } else { Value::Null });
         // Was die Oberfläche zeigt, passt zur Adresse
         assert!(url.contains(a.info()["adresse"].as_str().unwrap()) && !a.info()["daten"].as_str().unwrap().is_empty());
     }
     assert!(Anbieter::Gemini.info()["hinweis"].as_str().unwrap().contains("aktive Abrechnung"));
+    let i = Anbieter::OpenRouter.info();
+    assert!(["hinweis", "daten"].iter().all(|k| i[k].as_str().unwrap().contains("Guthaben") && i[k].as_str().unwrap().contains("Anbieter des gewählten Modells")));
+}
+
+/// Felder, die das Abo ablehnt, laut `reference/anbieter-doku-abo.md`
+const GESPERRT: [&str; 16] = ["background", "conversation", "max_output_tokens", "max_tool_calls", "metadata", "moderation", "multi_agent", "prompt", "prompt_cache_retention", "safety_identifier", "temperature", "top_logprobs", "top_p", "truncation", "user", "previous_response_id"];
+
+#[test]
+fn abo_sendet_nur_was_es_darf() {
+    let (a, schema) = (Anbieter::ChatGpt, ki::schema(Zweck::Kategorien));
+    for formfeld in [true, false] {
+        let q = a.anfrage(&zugang(a), "gpt-abo-1", &Auftrag { anweisung: "Regeln", daten: "Daten".into(), schema: schema.clone(), formfeld });
+        assert!(q.strom && q.url == "https://api.openai.com/v1/responses" && q.kopf.contains(&("Authorization", format!("Bearer {GEHEIM}"))));
+        let v: Value = serde_json::from_str(q.inhalt.as_ref().unwrap()).unwrap();
+        assert!(!q.inhalt.unwrap().contains(GEHEIM) && GESPERRT.iter().all(|f| v[f].is_null()));
+        assert_eq!((&v["store"], &v["stream"], &v["model"]), (&json!(false), &json!(true), &json!("gpt-abo-1")));
+        // Anweisungen stehen nie in einer Nachricht mit der Rolle „system“
+        assert_eq!(v["input"], json!([{ "role": "user", "content": [{ "type": "input_text", "text": "Daten" }] }]));
+        let anweisung = v["instructions"].as_str().unwrap();
+        assert!(anweisung.starts_with("Regeln") && !anweisung.contains("Daten"));
+        if formfeld { assert_eq!((anweisung, &v["text"]["format"]["schema"]), ("Regeln", &schema)); } else { assert!(v["text"].is_null() && anweisung.contains(&schema.to_string())); }
+    }
+}
+
+#[test]
+fn strom_zaehlt_erst_mit_dem_letzten_ereignis() {
+    let a = Anbieter::ChatGpt;
+    let gut = wortlaut(a, &huelle(a, "{\"x\":\"ä\"}"));
+    assert_eq!(a.antwort(&gut).unwrap(), "{\"x\":\"ä\"}");
+    // In jeder Stückelung endet das Sammeln genau mit dem letzten Ereignis, auch mit Zeilenenden aus Windows
+    for text in [gut.clone(), gut.replace('\n', "\r\n")] {
+        for n in [1, 2, 3, 7, 1000] {
+            let (mut s, mut fertig) = (Strom::default(), false);
+            for t in text.as_bytes().chunks(n) {
+                assert!(!fertig, "nach dem Ende kommt nichts mehr");
+                fertig = s.dazu(t);
+            }
+            assert!(fertig && s.roh == text.as_bytes() && a.antwort(&String::from_utf8(s.roh).unwrap()).is_ok());
+        }
+        // Mittendrin abgerissen, an jeder Stelle
+        for bis in (0..text.len()).filter(|i| text.is_char_boundary(*i)) {
+            assert_eq!(a.antwort(&text[..bis]), Err(bp_core::anbieter::Unbrauchbar::Abgeschnitten));
+        }
+    }
+    // Stehen die Teile nur in den Ereignissen davor, gelten sie. Ohne `response.completed` gelten sie nie.
+    let teil = json!({ "type": "response.output_item.done", "item": { "type": "message", "content": [{ "type": "output_text", "text": "{}" }] } });
+    assert_eq!(a.antwort(&strom(&[teil.clone(), json!({ "type": "response.completed", "response": { "status": "completed", "output": [] } })])).unwrap(), "{}");
+    assert!(a.antwort(&strom(&[teil])).is_err());
+}
+
+#[test]
+fn abo_versucht_es_einmal_ohne_formfeld_und_einmal_mit_neuem_zugang() {
+    let a = Anbieter::ChatGpt;
+    let fehler = |status: u16, code: &str, param: &str| -> Post { Ok((status, json!({ "error": { "code": code, "param": param, "message": "geheimer Wortlaut" } }).to_string())) };
+    let nein = "subscription_sharing_unsupported_capability";
+    /// Gibt genau einmal einen neuen Zugang heraus
+    struct Neu(Cell<usize>, Result<Option<&'static str>, String>);
+    impl Tresor for Neu {
+        fn lesen(&self, a: Anbieter) -> Result<Option<Zugang>, String> { Ok(Some(zugang(a))) }
+        fn erneuern(&self, _: Anbieter, alt: &Zugang) -> Result<Option<Zugang>, String> {
+            assert_eq!(alt.wert(), GEHEIM);
+            self.0.set(self.0.get() + 1);
+            self.1.clone().map(|z| z.map(|z| Zugang::Abo(z.into())))
+        }
+    }
+    let t = T::new("abo-nochmal");
+    let id = t.beleg(&BOESE);
+    t.anbieter(a);
+    t.zustimmen(a, "kategorien", true);
+    let leer = || json!({ "vorschlaege": [] });
+    let frage = |l: Vec<Post>, neu: &Neu| { let d = Draht::neu(l); let r = t.ki("kategorien", json!({ "belege": [id] }), &d, neu); (r, d) };
+    let still = || Neu(Cell::new(0), Ok(None));
+    // Ohne Formfeld, das Schema steht in der Anweisung. Eine eingerahmte Antwort zählt.
+    let (r, d) = frage(vec![fehler(400, nein, "text.format"), Ok((200, wortlaut(a, &huelle(a, "```json\n{\"vorschlaege\":[]}\n```"))))], &still());
+    assert!(r.is_ok() && d.zahl() == 2 && d.daten(a, 0) == d.daten(a, 1));
+    let zweite: Value = serde_json::from_str(d.gesendet.borrow()[1].inhalt.as_ref().unwrap()).unwrap();
+    assert!(zweite["text"].is_null() && zweite["instructions"].as_str().unwrap().contains("\"vorschlaege\""));
+    assert!(t.log().iter().any(|l| l["detail"].as_str().unwrap().contains("noch einmal gesendet")), "auch das zweite Senden steht im Protokoll");
+    // Lehnt es auch das ab oder stört ein anderes Feld, ist Schluss
+    for (l, n) in [(vec![fehler(400, nein, "text")], 2), (vec![fehler(400, nein, "store")], 1), (vec![fehler(400, nein, "")], 1)] {
+        let (r, d) = frage(l, &still());
+        assert!(r.unwrap_err().contains("mit dem gewählten Modell nicht") && d.zahl() == n);
+    }
+    // Der Zugang wird abgelehnt: ein neuer, ein zweiter Versuch, dann Schluss
+    let neu = Neu(Cell::new(0), Ok(Some("neuer-zugang")));
+    let (r, d) = frage(vec![fehler(401, "subscription_sharing_invalid_user", ""), ok(a, leer())], &neu);
+    assert!(r.is_ok() && d.zahl() == 2 && neu.0.get() == 1 && d.gesendet.borrow()[1].kopf.contains(&("Authorization", "Bearer neuer-zugang".into())));
+    let neu = Neu(Cell::new(0), Ok(Some("neuer-zugang")));
+    let (r, d) = frage(vec![fehler(401, "subscription_sharing_invalid_user", "")], &neu);
+    assert!(r.unwrap_err().contains("neu an") && d.zahl() == 2 && neu.0.get() == 1);
+    let (r, d) = frage(vec![fehler(401, "x", "")], &Neu(Cell::new(0), Err("Endgültig vorbei.".into())));
+    assert!(r.unwrap_err() == "Endgültig vorbei." && d.zahl() == 1);
+    // Nie ein anderer Anbieter, auch wenn dessen Schlüssel da ist und zugestimmt wurde
+    t.app.ki_hinterlegt(Anbieter::OpenAi, true).unwrap();
+    t.zustimmen(Anbieter::OpenAi, "kategorien", true);
+    let (r, d) = frage(vec![fehler(429, "subscription_sharing_usage_limit_exceeded", "")], &still());
+    assert!(r.unwrap_err().starts_with(ki::GRENZE) && d.zahl() == 1);
+    assert_eq!(t.call("ki.status", json!({}))["anbieter"], "chatgpt");
+    // Ohne Modell geht nichts hinaus
+    t.app.ki_hinterlegt(a, false).unwrap();
+    t.app.ki_hinterlegt(a, true).unwrap();
+    t.call("ki.waehlen", json!({ "anbieter": "chatgpt" }));
+    let (r, d) = frage(vec![ok(a, leer())], &still());
+    assert!(r.unwrap_err().contains("ein Modell") && d.zahl() == 0);
 }
 
 #[test]
@@ -565,7 +690,7 @@ fn ohne_zustimmung_keine_verbindung_und_kein_schluessel_in_der_datenbank() {
         let alles = [("kategorien", json!({ "belege": [id] })), ("tabelle", json!({ "felder": [["name", "Name"]], "kopf": ["Firma"], "zeilen": [["Muster"]] })), ("chat", json!({ "verlauf": [{ "von": "mensch", "text": "Hallo" }] }))];
         // Von Haus aus ist die AI aus, und ohne Schlüssel lässt sie sich nicht einschalten
         assert_eq!(t.call("ki.status", json!({}))["anbieter"], "");
-        assert!(t.try_call("ki.waehlen", json!({ "anbieter": a.id() })).unwrap_err().contains("zuerst einen Schlüssel"));
+        assert!(t.try_call("ki.waehlen", json!({ "anbieter": a.id() })).unwrap_err().contains(if a.abo() { "Melde dich zuerst" } else { "zuerst einen Schlüssel" }));
         for (was, p) in &alles { assert!(t.ki(was, p.clone(), &d, &bund).unwrap_err().contains("ausgeschaltet")); }
         t.anbieter(a);
         for ja in [None, Some(false)] {
@@ -576,7 +701,8 @@ fn ohne_zustimmung_keine_verbindung_und_kein_schluessel_in_der_datenbank() {
         }
         // Eine Zustimmung gilt nur für ihren Zweck, ihren Anbieter und ihre Firma
         t.zustimmen(a, "chat", true);
-        t.zustimmen(ALLE.into_iter().find(|x| *x != a).unwrap(), "kategorien", true);
+        // Das gilt gerade auch zwischen „OpenAI mit Schlüssel“ und „ChatGPT-Abo“
+        for x in ALLE.into_iter().filter(|x| *x != a) { t.zustimmen(x, "kategorien", true); }
         assert!(t.ki("kategorien", alles[0].1.clone(), &d, &bund).is_err());
         let andere = t.app.call("company.create", &json!({ "name": "Zweitwerk", "chart": "SKR03" })).unwrap()["id"].clone();
         assert!(t.app.ki("chat", &json!({ "company": andere, "verlauf": alles[2].1["verlauf"] }), &d, &bund).is_err());
@@ -584,7 +710,7 @@ fn ohne_zustimmung_keine_verbindung_und_kein_schluessel_in_der_datenbank() {
 
         // Vorschau und Anfrage enthalten dieselben Daten
         let v = t.call("ki.vorschau", json!({ "zweck": "kategorien" }));
-        assert_eq!((&v["erlaubt"], &v["anbieter"]["id"], &v["modell"], &v["pakete"][0]["belege"]), (&json!(false), &json!(a.id()), &json!(a.standard()), &json!([id])));
+        assert_eq!((&v["erlaubt"], &v["anbieter"]["id"], &v["modell"], &v["pakete"][0]["belege"]), (&json!(false), &json!(a.id()), &json!(vorschlag(a)), &json!([id])));
         t.zustimmen(a, "kategorien", true);
         t.ki("kategorien", json!({ "belege": [id] }), &d, &bund).unwrap();
         assert_eq!((d.zahl(), t.offen().len(), t.buchungen()), (1, 1, 0));
@@ -595,7 +721,7 @@ fn ohne_zustimmung_keine_verbindung_und_kein_schluessel_in_der_datenbank() {
         // Fehlermeldungen wiederholen nie, was der Anbieter schickt, auch nicht den Schlüssel
         let e = t.ki("kategorien", json!({ "belege": [id] }), &Draht::neu(vec![Ok((401, json!({ "error": { "message": GEHEIM, "code": GEHEIM } }).to_string()))]), &bund).unwrap_err();
         assert!(!e.contains(GEHEIM));
-        assert!(t.ki("kategorien", json!({ "belege": [id] }), &d, &LeererBund).unwrap_err().contains("kein Schlüssel"));
+        assert!(t.ki("kategorien", json!({ "belege": [id] }), &d, &LeererBund).unwrap_err().contains(if a.abo() { "nicht bei ChatGPT angemeldet" } else { "kein Schlüssel" }));
         // Widerrufen gilt sofort, Entfernen des Schlüssels schaltet aus
         t.zustimmen(a, "kategorien", false);
         assert!(t.ki("kategorien", json!({ "belege": [id] }), &d, &bund).is_err() && d.zahl() == 1);
@@ -616,7 +742,19 @@ fn fehler_zeitueberschreitung_und_unsinn_aendern_nichts() {
     // Fehler in der Form des jeweiligen Anbieters und das Wort, an dem der Mensch die Ursache erkennt
     let code = |c: &str| json!({ "error": { "type": "x", "code": c, "message": "geheimer Wortlaut" } }).to_string();
     let claude = |c: &str| json!({ "type": "error", "error": { "type": "x", "message": "geheimer Wortlaut", "details": { "error_code": c } }, "request_id": "r" }).to_string();
-    let eigene: [(Anbieter, Vec<(u16, String, &str)>); 4] = [
+    let nummer = |c: u16| json!({ "error": { "code": c, "message": "geheimer Wortlaut" } }).to_string();
+    let abo = |c: &str| code(&format!("subscription_sharing_{c}"));
+    // Mitten im Strom steht der Fehler im Ereignis oder in der Antwort darin
+    let mitten = |c: &str| strom(&[json!({ "type": "response.created" }), json!({ "type": "error", "code": format!("subscription_sharing_{c}"), "message": "geheimer Wortlaut" })]);
+    let darin = |c: &str| strom(&[json!({ "type": "response.failed", "response": { "status": "failed", "error": { "code": format!("subscription_sharing_{c}"), "message": "geheimer Wortlaut" } } })]);
+    let eigene: [(Anbieter, Vec<(u16, String, &str)>); 6] = [
+        // OpenRouter meldet Fehler auch mit Status 200
+        (Anbieter::OpenRouter, [200, 0].into_iter().flat_map(|s| [(401, "Schlüssel"), (402, "Guthaben"), (403, "Limit"), (502, "Störung")].map(|(c, w)| (if s == 0 { c } else { s }, nummer(c), w))).chain([(429, nummer(429), "20 Sekunden"), (200, nummer(429), "nimmt gerade nichts mehr an"), (400, nummer(400), "Code 400")]).collect()),
+        (Anbieter::ChatGpt, vec![
+            (403, abo("user_not_eligible"), "Mit diesem Konto"), (429, abo("usage_limit_exceeded"), "Nutzung verwalten"), (200, mitten("usage_limit_exceeded"), "Nutzung verwalten"), (200, darin("usage_limit_exceeded"), "Nutzung verwalten"),
+            (503, abo("usage_unavailable"), "Störung"), (503, abo("user_unavailable"), "Störung"), (200, mitten("usage_unavailable"), "Störung"), (400, abo("unsupported_capability"), "mit dem gewählten Modell nicht"), (401, abo("invalid_user"), "neu an"),
+            (403, code("chatpass_v2_scope_not_authorized"), "fehlt die Freigabe"), (403, code("chatpass_v2_invalid_authorization_context"), "fehlt die Freigabe"),
+            (403, json!({ "detail": "geheimer Wortlaut" }).to_string(), "Land"), (400, json!({ "detail": "geheimer Wortlaut" }).to_string(), "Code 400"), (200, json!({ "detail": "geheimer Wortlaut" }).to_string(), "nicht vollständig"), (200, darin("etwas_neues"), "Störung"), (429, code("x"), "20 Sekunden")]),
         (Anbieter::OpenAi, vec![(400, code("x"), "Code 400"), (403, code("x"), "Land"), (429, code("credit_balance_exhausted"), "Guthaben"), (429, code("rate_limit"), "20 Sekunden")]),
         (Anbieter::Claude, vec![(400, claude("x"), "Code 400"), (402, claude("x"), "Guthaben"), (413, claude("x"), "zu groß"), (429, claude("enforced_spend_limit_reached"), "Ausgabengrenze"), (429, claude("x"), "20 Sekunden"), (504, claude("x"), "Störung"), (529, claude("x"), "Störung")]),
         (Anbieter::Gemini, vec![(401, code("x"), "Minute"), (402, code("x"), "aktive Abrechnung"), (429, code("quota_exceeded"), "aktive Abrechnung"), (429, code("rate_limit_exceeded"), "20 Sekunden"), (499, code("x"), "Code 499")]),
@@ -629,7 +767,7 @@ fn fehler_zeitueberschreitung_und_unsinn_aendern_nichts() {
         t.zustimmen(a, "kategorien", true);
         let bund = Bund(Cell::new(0));
         let frage = |d: Post| t.ki("kategorien", json!({ "belege": [id] }), &Draht::neu(vec![d]), &bund);
-        for (s, b, wort) in eigene.into_iter().chain([(401, "{}".into(), "Schlüssel"), (404, "{}".into(), "Modell"), (500, "<html>".into(), "Störung"), (503, "".into(), "Störung"), (302, "".into(), "Code 302")]) {
+        for (s, b, wort) in eigene.into_iter().chain([(401, "{}".into(), if a.abo() { "neu an" } else { "Schlüssel" }),(404, "{}".into(), "Modell"), (500, "<html>".into(), "Störung"), (503, "".into(), "Störung"), (302, "".into(), "Code 302")]) {
             let e = frage(Ok((s, b))).unwrap_err();
             assert!(e.contains(wort) && !e.contains("geheimer Wortlaut"), "{a:?} {s}: {e}");
         }
@@ -639,13 +777,15 @@ fn fehler_zeitueberschreitung_und_unsinn_aendern_nichts() {
         let mut halb = huelle(a, "{\"vorschlaege\":[");
         let mut nein = huelle(a, "Nein");
         match a {
-            Anbieter::OpenAi | Anbieter::Grok => { halb["status"] = json!("incomplete"); halb["incomplete_details"] = json!({ "reason": "x" }); nein["output"][1]["content"] = json!([{ "type": "refusal", "refusal": "Nein" }]); }
+            Anbieter::OpenAi | Anbieter::Grok | Anbieter::OpenRouter | Anbieter::ChatGpt => { halb["status"] = json!("incomplete"); halb["incomplete_details"] = json!({ "reason": "x" }); nein["output"][1]["content"] = json!([{ "type": "refusal", "refusal": "Nein" }]); }
             Anbieter::Claude => { halb["stop_reason"] = json!("max_tokens"); nein["stop_reason"] = json!("refusal"); }
             Anbieter::Gemini => { halb["status"] = json!("incomplete"); nein["status"] = json!("failed"); }
         }
         let (wort_halb, wort_nein) = if a == Anbieter::Gemini { ("nicht zu gebrauchen", "nicht zu gebrauchen") } else { ("nicht vollständig", "nicht antworten") };
-        for (b, wort) in [(halb.to_string(), wort_halb), (nein.to_string(), wort_nein), ("".into(), "nicht zu gebrauchen"), ("kein json".into(), "nicht zu gebrauchen"), ("{}".into(), "nicht zu gebrauchen"), ("[]".into(), "nicht zu gebrauchen"), (huelle(a, "").to_string(), "nicht zu gebrauchen"),
-            (huelle(a, "Gern! Ich habe alles gebucht.").to_string(), "nicht zu gebrauchen"), (huelle(a, "[1]").to_string(), "nicht zu gebrauchen"), (huelle(a, "{\"vorschlaege\":\"alle\"}").to_string(), "nicht zu gebrauchen")] {
+        // Beim Abo fehlt dann das letzte Ereignis des Stroms
+        let kein_strom = if a.abo() { "nicht vollständig" } else { "nicht zu gebrauchen" };
+        for (b, wort) in [(wortlaut(a, &halb), wort_halb), (wortlaut(a, &nein), wort_nein), ("".into(), kein_strom), ("kein json".into(), kein_strom), ("{}".into(), kein_strom), ("[]".into(), kein_strom), (wortlaut(a, &huelle(a, "")), "nicht zu gebrauchen"),
+            (wortlaut(a, &huelle(a, "Gern! Ich habe alles gebucht.")), "nicht zu gebrauchen"), (wortlaut(a, &huelle(a, "[1]")), "nicht zu gebrauchen"), (wortlaut(a, &huelle(a, "{\"vorschlaege\":\"alle\"}")), "nicht zu gebrauchen")] {
             let e = frage(Ok((200, b.clone()))).unwrap_err();
             assert!(e.contains(wort), "{a:?} {b}: {e}");
         }
@@ -758,6 +898,8 @@ fn modelle_kommen_aus_der_liste_des_anbieters() {
             Anbieter::Gemini => (vec![json!({ "models": [{ "name": "models/gemini-4-neon", "displayName": "Gemini 4 Neon" }], "nextPageToken": "a=b" }), json!({ "models": [{ "name": "models/gemini-3.5-flash-lite" }] })],
                 vec!["https://generativelanguage.googleapis.com/v1beta/models", "https://generativelanguage.googleapis.com/v1beta/models?pageToken=a%3Db"]),
             Anbieter::Grok => (vec![json!({ "data": [{ "id": "grok-4.7" }, { "id": "grok-4.3" }, { "id": "böse\"kennung" }] })], vec!["https://api.grok.com/v1/models"]),
+            Anbieter::OpenRouter => (vec![json!({ "data": [{ "id": "b/zwei", "name": "Zwei" }, { "id": "a/eins:free", "name": "Eins" }] })], vec!["https://openrouter.ai/api/v1/models?supported_parameters=structured_outputs"]),
+            Anbieter::ChatGpt => (vec![json!({ "models": [{ "slug": "gpt-z", "display_name": "GPT Z", "visibility": "list" }, { "slug": "gpt-intern", "display_name": "Intern", "visibility": "hide" }, { "slug": "gpt-a", "display_name": "GPT A", "visibility": "list" }, { "slug": "gpt-ohne" }] })], vec!["https://api.openai.com/v1/models"]),
         };
         let n = seiten.len();
         let d = Draht::neu(seiten.into_iter().map(|s| Ok((200, s.to_string()))).collect());
@@ -765,8 +907,11 @@ fn modelle_kommen_aus_der_liste_des_anbieters() {
         assert!(t.ki("modelle", json!({ "anbieter": a.id() }), &d, &LeererBund).is_err() && d.zahl() == 0);
         let l = t.ki("modelle", json!({ "anbieter": a.id() }), &d, &Bund(Cell::new(0))).unwrap();
         let ids: Vec<&str> = l.as_array().unwrap().iter().map(|m| m["id"].as_str().unwrap()).collect();
-        assert_eq!(ids, match a { Anbieter::OpenAi => vec!["gpt-6-luna", "gpt-6.2-sol", "gpt-6.3-astra"], Anbieter::Claude => vec!["claude-haiku-5-5", "claude-opus-5-6"], Anbieter::Gemini => vec!["gemini-3.5-flash-lite", "gemini-4-neon"], Anbieter::Grok => vec!["grok-4.3", "grok-4.7"] });
-        assert!(ids.contains(&a.standard()));
+        assert_eq!(ids, match a { Anbieter::OpenAi => vec!["gpt-6-luna", "gpt-6.2-sol", "gpt-6.3-astra"], Anbieter::Claude => vec!["claude-haiku-5-5", "claude-opus-5-6"], Anbieter::Gemini => vec!["gemini-3.5-flash-lite", "gemini-4-neon"], Anbieter::Grok => vec!["grok-4.3", "grok-4.7"], Anbieter::OpenRouter => vec!["a/eins:free", "b/zwei"], Anbieter::ChatGpt => vec!["gpt-z", "gpt-a"] });
+        // Beim Abo gilt das erste Modell des Kontos, bei OpenRouter wählt der Mensch, sonst schlägt die App eines vor
+        let s = t.call("ki.status", json!({}))["liste"].as_array().unwrap().iter().find(|x| x["id"] == a.id()).unwrap().clone();
+        assert_eq!((&s["modell"], &s["modelle"]), (&json!(match a { Anbieter::ChatGpt => "gpt-z", _ => a.standard() }), &l));
+        assert!(a.standard().is_empty() || ids.contains(&a.standard()));
         assert_eq!((d.zahl(), d.gesendet.borrow().iter().map(|q| q.url.as_str()).collect::<Vec<_>>()), (n, wege));
         assert!(d.gesendet.borrow().iter().all(|q| q.inhalt.is_none() && !q.url.contains(GEHEIM)), "hinaus geht nur der Schlüssel, und nur im Kopf");
         assert!(t.ki("modelle", json!({ "anbieter": a.id() }), &Draht::neu(vec![Ok((200, "{}".into()))]), &Bund(Cell::new(0))).unwrap_err().contains("nicht zu gebrauchen"));

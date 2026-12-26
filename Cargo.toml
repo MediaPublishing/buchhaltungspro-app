@@ -8,11 +8,16 @@ chrono = { version = "0.4", default-features = false, features = ["clock", "std"
 
 [package]
 name = "buchhaltungspro"
-version = "0.3.0"
+version = "0.4.0"
 edition = "2021"
 license = "GPL-3.0-only"
 description = "Lokale Buchhaltung für kleine Unternehmen"
 default-run = "buchhaltungspro"
+
+# Startprogramm für die Erweiterung in Claude. Tauri packt es neben die App.
+[[bin]]
+name = "buchhaltungspro-start"
+path = "src/start.rs"
 
 [features]
 # Bettet die gebaute Oberfläche immer ein, auch bei einfachem "cargo build".
@@ -37,8 +42,16 @@ dirs = "7"
 # Verbindung zu den AI-Anbietern. Dieselbe Fassung und Verschlüsselung wie bei der Suche nach Updates.
 reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "system-proxy"] }
 rustls = { version = "0.23", default-features = false, features = ["ring"] }
+# Anmeldung mit ChatGPT: prüft die Signatur, den Aussteller, den Empfänger und den Ablauf des Ausweises
+jsonwebtoken = { version = "12", default-features = false, features = ["rust_crypto"] }
+sha2 = "0.10"
+getrandom = "0.3"
+# Erweiterung für Claude, dieselbe Fassung wie im Rechenkern
+zip = { version = "9", default-features = false, features = ["deflate"] }
 
 [dev-dependencies]
+# Erfundene Schlüssel für nachgestellte Ausweise, dieselbe Fassung wie in jsonwebtoken
+rsa = { version = "0.10", features = ["getrandom"] }
 tauri = { version = "2", features = ["test"] }
 minisign = "0.11"
 tar = "0.4"

@@ -183,6 +183,11 @@ input.bad, .money-input.bad input { border-color: var(--red); } ::placeholder { 
 .chat-ask { display: grid; gap: 10px; padding: 14px 16px; border-radius: 12px; background: var(--card); box-shadow: 0 0 0 1.5px var(--accent); } .chat-ask h3 { margin: 0; }
 .chat-in { display: flex; gap: 9px; align-items: flex-end; padding: 10px 26px 16px; } .chat-in textarea { flex: 1; resize: none; }
 @media (max-width: 1240px) { .chat-log, .chat-in { padding-left: 20px; padding-right: 20px; } .btn.eng span { display: none; } }
-.connect ol { display: grid; gap: 11px; margin-top: 14px; padding-left: 20px; list-style: decimal; } .connect > p { margin-top: 14px; } .connect h3 { margin-top: 12px; font-size: 13px; }
+.abos { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 11px; margin: 14px 0; } .abos article { display: flex; flex-direction: column; gap: 9px; padding: 13px 14px; border-radius: 10px; background: var(--bg); box-shadow: 0 0 0 1px var(--line-soft); } .abos header h3 { font-size: 14.5px; } .abos p { margin: 0; font-size: 13px; } .abos .row { margin-top: auto; } .abos .email { display: block; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
+.abo > .notice { margin-bottom: 11px; } .abo .spinner, .ki .spinner { display: inline-block; vertical-align: -2px; margin-right: 6px; border-color: var(--line); border-top-color: var(--accent); } .abo-mehr { padding-top: 14px; border-top: 1px solid var(--line-soft); } .field .row .wartet { flex: none; }
+.abo-hinweis { font-size: 12.5px; color: var(--soft); } .page-body > .abo-hinweis { flex: none; padding: 0 26px 9px; } .chat-in .abo-hinweis { flex: 0 0 100%; } .chat-in { flex-wrap: wrap; } .card-head .abo-hinweis { margin-left: 4px; }
+.schluessel summary h2 { display: inline; } .schluessel[open] summary { margin-bottom: 11px; } .field input.kurz { flex: 0 1 150px; }
+@media (max-width: 1240px) { .abos { grid-template-columns: repeat(2, minmax(0, 1fr)); } .page-body > .abo-hinweis { padding-left: 20px; padding-right: 20px; } }
+.connect:focus { outline: 0; } .connect ol { display: grid; gap: 11px; margin-top: 14px; padding-left: 20px; list-style: decimal; } .connect > p { margin-top: 14px; } .connect h3 { margin-top: 12px; font-size: 13px; }
 .access { box-shadow: none; } .access + .btn { margin-top: 11px; }
 .proposals td { vertical-align: top; } .proposals small { display: block; overflow-wrap: anywhere; } .proposals .acts { white-space: nowrap; text-align: right; } .proposals .notice { margin-bottom: 0; }

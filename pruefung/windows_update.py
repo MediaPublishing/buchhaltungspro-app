@@ -1,7 +1,7 @@
 """Spielt unter Windows ein ganzes Update durch: einmal falsch, einmal richtig signiert.
-Die veröffentlichte Version 0.2.0 wird installiert und legt eine Buchhaltung an. Danach sucht dort eine Entwicklungsfassung,
+Eine veröffentlichte Version wird installiert und legt eine Buchhaltung an. Danach sucht dort eine Entwicklungsfassung,
 denn nur sie nimmt Schlüssel und Adresse für Prüfungen an. Das Installationsprogramm der neuen Version ist das echte.
-Gedacht für einen frischen Prüfrechner. Aufruf: windows_update.py <Setup 0.2.0> <Entwicklungsfassung.exe> <Ordner mit falsch/, gut/ und echt.pub> <Port>"""
+Gedacht für einen frischen Prüfrechner. Aufruf: windows_update.py <Setup> <Entwicklungsfassung.exe> <Ordner mit falsch/, gut/ und echt.pub> <Port> <Version des Setups>"""
 import http.server
 import os
 import pathlib
@@ -17,6 +17,7 @@ if os.environ.get("GITHUB_ACTIONS") != "true":
 
 setup, entwicklung, web = (pathlib.Path(p).resolve() for p in sys.argv[1:4])
 port = int(sys.argv[4])
+von = sys.argv[5]
 wurzel = pathlib.Path(__file__).resolve().parent
 DIR = pathlib.Path(r"C:\Buchhaltungspro-Update")
 EXE = DIR / "buchhaltungspro.exe"
@@ -58,7 +59,7 @@ def kopien():
 ORT.mkdir()
 subprocess.run([setup, "/S", f"/D={DIR}"], timeout=300, check=True)
 alt = version()
-need(alt.startswith("0.2.0"), f"Veröffentlichte Version installiert: {alt}")
+need(alt.startswith(von), f"Veröffentlichte Version installiert: {alt}")
 subprocess.run([EXE, "--data-dir", DATEN, "--screenshot", ORT / "vorher.png", "--theme", "light"], timeout=200, check=True)
 c = sqlite3.connect(DB)
 c.execute("INSERT OR REPLACE INTO settings(key, value) VALUES('updates_auto', 'nein')")

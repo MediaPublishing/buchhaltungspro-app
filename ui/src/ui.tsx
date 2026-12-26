@@ -24,7 +24,7 @@ export const IconButton = ({ label, children, ...p }: { label: string; children:
 export const HelpButton = () => <IconButton className="help-btn" label="Hilfe zu diesem Bildschirm" onClick={() => window.dispatchEvent(new CustomEvent('bp-help', { detail: {} }))}><CircleHelp size={18} /></IconButton>
 
 /** Hinweis, solange kein Prüfbeleg vorliegt. Text und Stand kommen aus dem Rechenkern (pruefstand.rs). */
-export function Unchecked({ id }: { id: 'xrechnung' | 'sepa' | 'datev' | 'steuer2027' }) {
+export function Unchecked({ id }: { id: 'xrechnung' | 'sepa' | 'datev' | 'steuer2027' | 'chatgpt' | 'openrouter' | 'claude-erweiterung' }) {
   const c = useApp().checks.find((x) => x.id === id)
   return !c || c.checked ? null : <p className="notice" data-check={id}><CircleAlert size={15} />{c.open}</p>
 }

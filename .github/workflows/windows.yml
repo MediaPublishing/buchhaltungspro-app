@@ -114,10 +114,14 @@ jobs:
             out/*.exe
             out/*.png
 
-  # Von der veröffentlichten 0.2.0 auf den aktuellen Stand, mit Wegwerfschlüsseln und einem Server auf dem Prüfrechner
+  # Von jeder veröffentlichten Version auf den aktuellen Stand, mit Wegwerfschlüsseln und einem Server auf dem Prüfrechner
   update:
     if: inputs.teil == 'alles' || inputs.teil == 'update'
     runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        von: ["0.2.0", "0.3.0"]
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
@@ -146,16 +150,16 @@ jobs:
           setup=target/release/bundle/nsis/Buchhaltungspro_9.9.9_x64-setup.exe
           TAURI_SIGNING_PRIVATE_KEY_PATH=up/echt node herausgeben/update.mjs up/web/gut - "$setup" http://127.0.0.1:8765/gut "Richtig signiert"
           TAURI_SIGNING_PRIVATE_KEY_PATH=up/fremd node herausgeben/update.mjs up/web/falsch - "$setup" http://127.0.0.1:8765/falsch "Falsch signiert"
-      - name: Veröffentlichte Version 0.2.0 holen
-        run: gh release download v0.2.0 -R MediaPublishing/buchhaltungspro-app -p Buchhaltungspro-Setup.exe -D up/v020
+      - name: Veröffentlichte Version holen
+        run: gh release download v${{ matrix.von }} -R MediaPublishing/buchhaltungspro-app -p Buchhaltungspro-Setup.exe -D up/von
         env:
           GH_TOKEN: ${{ github.token }}
       - name: Installieren, aktualisieren, Daten vergleichen
-        run: python pruefung/windows_update.py up/v020/Buchhaltungspro-Setup.exe up/alt.exe up/web 8765
+        run: python pruefung/windows_update.py up/von/Buchhaltungspro-Setup.exe up/alt.exe up/web 8765 ${{ matrix.von }}
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: update
+          name: update-${{ matrix.von }}
           path: |
             update-pruefung/*.png
             update-pruefung/*.log

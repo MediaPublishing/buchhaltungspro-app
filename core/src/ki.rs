@@ -31,6 +31,10 @@ pub trait Leitung {
 /// Schlüsselbund auf dem Mac, Anmeldeinformationsverwaltung unter Windows
 pub trait Tresor {
     fn lesen(&self, a: Anbieter) -> Res<Option<Zugang>>;
+    /// Holt einen neuen Zugang, wenn der Anbieter `alt` ablehnt. Bei Schlüsseln gibt es nichts zu erneuern.
+    fn erneuern(&self, _a: Anbieter, _alt: &Zugang) -> Res<Option<Zugang>> {
+        Ok(None)
+    }
 }
 
 /// Wofür Daten hinausgehen. Jeder Zweck braucht seine eigene Zustimmung.
@@ -86,7 +90,7 @@ const LESEN: [&str; 4] = ["konten_lesen", "belege_lesen", "beleg_lesen", "auswer
 const VORSCHLAGEN: &str = "buchung_vorschlagen";
 const BEREICHE: [&str; 12] = ["nichts", "home", "inbox", "tasks", "bank", "docs", "invoices", "contacts", "journal", "reports", "closing", "vorschlaege"];
 
-/// Ein Objekt, wie es alle vier Anbieter annehmen: jedes Feld ist Pflicht, weitere gibt es nicht. Grenzen und Werte prüft der Rechenkern.
+/// Ein Objekt, wie es alle Anbieter annehmen: jedes Feld ist Pflicht, weitere gibt es nicht. Grenzen und Werte prüft der Rechenkern.
 fn objekt(felder: Value) -> Value {
     let namen: Vec<&String> = felder.as_object().into_iter().flat_map(|m| m.keys()).collect();
     json!({ "type": "object", "required": namen, "additionalProperties": false, "properties": felder })
@@ -132,9 +136,14 @@ fn aktiv(c: &Connection) -> Res<Anbieter> {
     gewaehlt(c)?.ok_or("Die AI ist ausgeschaltet. Du richtest sie unter „Einstellungen“, „AI-Zugriff“ ein.".into())
 }
 
+/// Das gewählte Modell, sonst der Vorschlag. Leer bleibt es nur, wenn es keinen gibt.
 fn modell(c: &Connection, a: Anbieter) -> Res<String> {
     let m = wert(c, &format!("ki:modell:{}", a.id()))?;
     Ok(if m.is_empty() { a.standard().into() } else { m })
+}
+
+fn modell_zum_senden(c: &Connection, a: Anbieter) -> Res<String> {
+    Some(modell(c, a)?).filter(|m| !m.is_empty()).ok_or_else(|| format!("Wähle zuerst in den Einstellungen ein Modell für {}.", a.name()))
 }
 
 /// Eine Zustimmung gilt für eine Firma, einen Anbieter und einen Zweck
@@ -164,18 +173,23 @@ pub fn waehlen(c: &Connection, p: &Value) -> Res<()> {
         Some(id) => {
             let a = Anbieter::von(id).ok_or("Diesen Anbieter gibt es nicht.")?;
             if wert(c, &format!("ki:da:{id}"))?.is_empty() {
-                return Err(format!("Hinterlege zuerst einen Schlüssel für {}.", a.name()));
+                return Err(if a.abo() { format!("Melde dich zuerst bei {} an.", a.name()) } else { format!("Hinterlege zuerst einen Schlüssel für {}.", a.name()) });
             }
             merken(c, "ki:anbieter", id)
         }
     }
 }
 
-/// Merkt sich nur, dass ein Schlüssel hinterlegt ist, nie den Schlüssel selbst. Ohne Schlüssel ist der Anbieter auch nicht mehr gewählt.
+/// Merkt sich nur, dass ein Schlüssel oder eine Anmeldung da ist, nie den Inhalt. Ohne Schlüssel ist der Anbieter auch nicht mehr gewählt.
 pub fn hinterlegt(c: &Connection, a: Anbieter, da: bool) -> Res<()> {
     merken(c, &format!("ki:da:{}", a.id()), if da { "1" } else { "" })?;
     if !da && gewaehlt(c)? == Some(a) {
         merken(c, "ki:anbieter", "")?;
+    }
+    // Das nächste Konto kann andere Modelle haben
+    if !da && a.abo() {
+        merken(c, &format!("ki:modell:{}", a.id()), "")?;
+        merken(c, &format!("ki:liste:{}", a.id()), "")?;
     }
     Ok(())
 }
@@ -190,6 +204,8 @@ pub fn status(c: &Connection, co: &Company) -> Res<Value> {
     for a in ALLE {
         let mut i = a.info();
         i["modell"] = json!(modell(c, a)?);
+        // Die zuletzt geladene Liste, damit die Namen auch ohne neue Anfrage dastehen
+        i["modelle"] = serde_json::from_str(&wert(c, &format!("ki:liste:{}", a.id()))?).unwrap_or_default();
         i["schluessel"] = json!(!wert(c, &format!("ki:da:{}", a.id()))?.is_empty());
         let mut ja = vec![];
         for z in [Zweck::Kategorien, Zweck::Tabelle, Zweck::Chat] {
@@ -265,15 +281,25 @@ pub fn vorschau(c: &Connection, co: &Company, p: &Value) -> Res<Value> {
         Zweck::Tabelle => vec![json!({ "daten": tabelle_daten(p)? })],
         Zweck::Chat => vec![json!({ "daten": chat_daten(co, p["verlauf"].as_array().map(Vec::as_slice).unwrap_or_default())? })],
     };
-    Ok(json!({ "anbieter": a.info(), "modell": modell(c, a)?, "erlaubt": erlaubt(c, co, a, z)?, "zweck": z.id(), "pakete": pakete }))
+    Ok(json!({ "anbieter": a.info(), "modell": modell_zum_senden(c, a)?, "erlaubt": erlaubt(c, co, a, z)?, "zweck": z.id(), "pakete": pakete }))
 }
 
 // ---- Senden ----
 
+/// Daran erkennt die Oberfläche, dass sie „Nutzung verwalten“ anbieten soll
+pub const GRENZE: &str = "Die Nutzungsgrenze deines ChatGPT-Abos ist erreicht.";
+
 /// Verständliche Meldung statt der Antwort des Anbieters. Sie könnte Daten oder den Schlüssel wiederholen.
-fn meldung(a: Anbieter, r: &Antwort) -> String {
+fn meldung(a: Anbieter, r: &Antwort, g: &Grund) -> String {
     let n = a.name();
-    match a.grund(r.status, &r.inhalt) {
+    match g {
+        Grund::Anmeldung => format!("Deine Anmeldung bei {n} gilt nicht mehr. Melde dich in den Einstellungen unter „AI-Zugriff“ neu an."),
+        Grund::Konto => format!("Mit diesem Konto lässt OpenAI {n} hier nicht zu. Du kannst dich abmelden und ein anderes Konto nehmen oder deine eigene AI-App verbinden."),
+        Grund::Grenze => format!("{GRENZE} Unter „Nutzung verwalten“ siehst du, wie es weitergeht."),
+        Grund::Freigabe => format!("Buchhaltungspro fehlt die Freigabe für dein {n}-Abo. Melde dich in den Einstellungen ab, dann neu an, und stimme der Nutzung zu."),
+        Grund::Feld(_) => format!("{n} kann diese Art der Anfrage mit dem gewählten Modell nicht. Wähle in den Einstellungen ein anderes."),
+        Grund::Zugriff if a.abo() => format!("{n} lässt den Zugriff nicht zu. Das kann an deinem Konto oder an deinem Land liegen."),
+        Grund::Zugriff if a == Anbieter::OpenRouter => "OpenRouter lässt die Anfrage nicht zu. Vielleicht ist das Limit deines Schlüssels erreicht oder das Modell gesperrt.".into(),
         Grund::Schluessel if a == Anbieter::Gemini => "Gemini lehnt den Schlüssel ab. Ein neuer Schlüssel braucht etwa eine Minute, bis er gilt.".into(),
         Grund::Schluessel if r.status == 400 => format!("{n} hat die Anfrage nicht angenommen. Meistens stimmt dann der Schlüssel nicht. Prüfe ihn in den Einstellungen."),
         Grund::Schluessel => format!("{n} lehnt den Schlüssel ab. Prüfe ihn in den Einstellungen."),
@@ -296,17 +322,43 @@ fn unklar(a: Anbieter) -> String {
     format!("Die Antwort von {} war nicht zu gebrauchen. Es hat sich nichts geändert.", a.name())
 }
 
-fn ergebnis(a: Anbieter, r: Result<Antwort, Stoerung>) -> Res<Antwort> {
+/// Was dem Menschen gezeigt wird, dazu der Grund, wenn der Anbieter einen nennt
+type Fehler = (Option<Grund>, String);
+
+fn ergebnis(a: Anbieter, r: Result<Antwort, Stoerung>) -> Result<Antwort, Fehler> {
     match r {
-        Err(Stoerung::Zeit) => Err(format!("{} hat nicht rechtzeitig geantwortet. Es hat sich nichts geändert.", a.name())),
-        Err(Stoerung::Netz) => Err(format!("{} ist gerade nicht erreichbar. Es hat sich nichts geändert.", a.name())),
-        Ok(r) if !(200..300).contains(&r.status) => Err(meldung(a, &r)),
+        Err(Stoerung::Zeit) => Err((None, format!("{} hat nicht rechtzeitig geantwortet. Es hat sich nichts geändert.", a.name()))),
+        Err(Stoerung::Netz) => Err((None, format!("{} ist gerade nicht erreichbar. Es hat sich nichts geändert.", a.name()))),
+        Ok(r) if !(200..300).contains(&r.status) => Err(mit_grund(a, &r, a.grund(r.status, &r.inhalt))),
         Ok(r) => Ok(r),
     }
 }
 
+fn mit_grund(a: Anbieter, r: &Antwort, g: Grund) -> Fehler {
+    let m = meldung(a, r, &g);
+    (Some(g), m)
+}
+
+/// Eine Anfrage und das JSON aus ihrer Antwort
+fn versuch(a: Anbieter, l: &dyn Leitung, q: &Anfrage) -> Result<Value, Fehler> {
+    let r = ergebnis(a, l.senden(q))?;
+    match a.antwort(&r.inhalt) {
+        // Ohne Feld für die Form rahmen Modelle ihr JSON gern ein
+        Ok(s) => serde_json::from_str::<Value>(s.trim().trim_start_matches("```json").trim_matches('`').trim()).ok().filter(Value::is_object).ok_or_else(|| (None, unklar(a))),
+        Err(Unbrauchbar::Abgelehnt) => Err((None, format!("{} wollte darauf nicht antworten. Es hat sich nichts geändert.", a.name()))),
+        Err(Unbrauchbar::Abgeschnitten) => Err((None, format!("Die Antwort von {} kam nicht vollständig an. Es hat sich nichts geändert.", a.name()))),
+        Err(Unbrauchbar::Unklar) => Err((None, unklar(a))),
+        Err(Unbrauchbar::Fehler(g)) => Err(mit_grund(a, &r, g)),
+    }
+}
+
 fn zugang(a: Anbieter, t: &dyn Tresor) -> Res<Zugang> {
-    t.lesen(a)?.filter(|Zugang::Schluessel(k)| !k.is_empty()).ok_or_else(|| format!("Für {} ist kein Schlüssel hinterlegt.", a.name()))
+    t.lesen(a)?.filter(|z| !z.wert().is_empty()).ok_or_else(|| if a.abo() { format!("Du bist nicht bei {} angemeldet.", a.name()) } else { format!("Für {} ist kein Schlüssel hinterlegt.", a.name()) })
+}
+
+/// Lehnt der Anbieter den Zugang ab, holt das einmal einen neuen. Sonst bleibt es bei seiner Absage.
+fn neuer_zugang(a: Anbieter, t: &dyn Tresor, alt: &Zugang, absage: String) -> Res<Zugang> {
+    t.erneuern(a, alt)?.ok_or(absage)
 }
 
 /// Text zum Anzeigen: Absätze bleiben, unsichtbare Zeichen fallen weg
@@ -328,18 +380,26 @@ impl App {
             if !erlaubt(c, &db::company(c, company)?, a, z)? {
                 return Err(format!("Du hast noch nicht zugestimmt, dass diese Daten an {} gehen.", a.name()));
             }
-            modell(c, a)
+            modell_zum_senden(c, a)
         })?;
-        let k = zugang(a, t)?;
+        let mut k = zugang(a, t)?;
         let note = |ok: bool, d: &str| self.with(|c| mcp::note(c, a.name(), &format!("ki_{}", z.id()), Some(company), ok, d));
         note(true, was)?;
         let anweisung = match z { Zweck::Kategorien => KATEGORIEN, Zweck::Tabelle => TABELLE, Zweck::Chat => CHAT };
-        let r = ergebnis(a, l.senden(&a.anfrage(&k, &m, &Auftrag { anweisung, daten: daten.to_string(), schema: schema(z) }))).and_then(|r| match a.antwort(&r.inhalt) {
-            Ok(s) => serde_json::from_str::<Value>(s.trim()).ok().filter(Value::is_object).ok_or_else(|| unklar(a)),
-            Err(Unbrauchbar::Abgelehnt) => Err(format!("{} wollte darauf nicht antworten. Es hat sich nichts geändert.", a.name())),
-            Err(Unbrauchbar::Abgeschnitten) => Err(format!("Die Antwort von {} kam nicht vollständig an. Es hat sich nichts geändert.", a.name())),
-            Err(Unbrauchbar::Unklar) => Err(unklar(a)),
-        });
+        let mut auftrag = Auftrag { anweisung, daten: daten.to_string(), schema: schema(z), formfeld: true };
+        let mut erneuert = false;
+        let r = loop {
+            match versuch(a, l, &a.anfrage(&k, &m, &auftrag)) {
+                // Dieselben Daten gehen je Anlass höchstens einmal noch einmal hinaus, immer an denselben Anbieter
+                Err((Some(Grund::Feld(f)), _)) if auftrag.formfeld && (f == "text" || f.starts_with("text.")) => auftrag.formfeld = false,
+                Err((Some(Grund::Anmeldung), absage)) if !erneuert => match neuer_zugang(a, t, &k, absage) {
+                    Ok(neu) => (k, erneuert) = (neu, true),
+                    Err(e) => break Err(e),
+                },
+                r => break r.map_err(|e| e.1),
+            }
+            note(true, "Dieselben Daten noch einmal gesendet")?;
+        };
         if r.is_err() {
             note(false, "Ohne Ergebnis")?;
         }
@@ -363,11 +423,17 @@ impl App {
 
     /// Holt die Modell-Liste. Dabei geht nur der Schlüssel hinaus, keine Daten aus der Buchhaltung. Sie läuft nur, wenn der Mensch darauf klickt.
     fn ki_modelle(&self, a: Anbieter, l: &dyn Leitung, t: &dyn Tresor) -> Res<Value> {
-        let k = zugang(a, t)?;
+        let mut k = zugang(a, t)?;
         self.with(|c| mcp::note(c, a.name(), "ki_modelle", None, true, "Modell-Liste geholt, ohne Daten"))?;
         let (mut alle, mut weiter): (Vec<(String, String)>, String) = Default::default();
         for _ in 0..10 {
-            let r = ergebnis(a, l.senden(&a.modelle(&k, &weiter)))?;
+            let r = match ergebnis(a, l.senden(&a.modelle(&k, &weiter))) {
+                Err((Some(Grund::Anmeldung), absage)) => {
+                    k = neuer_zugang(a, t, &k, absage)?;
+                    ergebnis(a, l.senden(&a.modelle(&k, &weiter)))
+                }
+                r => r,
+            }.map_err(|e| e.1)?;
             let (seite, w) = a.modell_liste(&r.inhalt).ok_or_else(|| unklar(a))?;
             let vorher = alle.len();
             for m in seite {
@@ -376,8 +442,19 @@ impl App {
             weiter = w;
             if weiter.is_empty() || alle.len() == vorher { break }
         }
-        alle.sort();
-        Ok(json!(alle.iter().map(|(id, name)| json!({ "id": id, "name": vorschlag::plain(name, 80) })).collect::<Vec<_>>()))
+        // Beim Abo gilt die Reihenfolge des Kontos
+        if !a.abo() {
+            alle.sort();
+        }
+        let liste = json!(alle.iter().map(|(id, name)| json!({ "id": id, "name": vorschlag::plain(name, 80) })).collect::<Vec<_>>());
+        self.with(|c| {
+            merken(c, &format!("ki:liste:{}", a.id()), &liste.to_string())?;
+            match alle.first() {
+                Some((erstes, _)) if a.abo() && modell(c, a)?.is_empty() => merken(c, &format!("ki:modell:{}", a.id()), erstes),
+                _ => Ok(()),
+            }
+        })?;
+        Ok(liste)
     }
 
     /// Schlägt Konten für Belege vor. Betrag, Kontakt und Datum stammen immer vom Beleg, nie aus der Antwort.

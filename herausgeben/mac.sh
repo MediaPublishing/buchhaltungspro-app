@@ -18,7 +18,9 @@ export RUSTFLAGS="--remap-path-prefix=$HOME=bau"
 APPLE_SIGNING_IDENTITY="$identity" ui/node_modules/.bin/tauri build --bundles app
 ditto target/release/bundle/macos/Buchhaltungspro.app "$app"
 codesign --verify --deep --strict "$app"
-grep -qaF "$HOME" "$app/Contents/MacOS/buchhaltungspro" && { echo "FEHLER Programm enthält lokale Ordnernamen"; exit 1; }
+# Das Startprogramm für die Erweiterung in Claude muss dabei sein
+[ -x "$app/Contents/MacOS/buchhaltungspro-start" ] || { echo "FEHLER Startprogramm für Claude fehlt"; exit 1; }
+grep -qaF "$HOME" "$app/Contents/MacOS/"* && { echo "FEHLER Programm enthält lokale Ordnernamen"; exit 1; }
 info="$(codesign -dv --verbose=4 "$app" 2>&1)"
 for want in "Authority=Developer ID Application" "(runtime)" "Timestamp="; do
   grep -qF "$want" <<< "$info" || { echo "FEHLER Signatur ohne $want"; exit 1; }

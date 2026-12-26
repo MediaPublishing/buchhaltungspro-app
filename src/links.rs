@@ -47,8 +47,22 @@ pub fn seite(name: &str) -> Result<String, String> {
         "schluessel-claude" => Ok("https://platform.claude.com/keys/api-keys".into()),
         "schluessel-gemini" => Ok("https://aistudio.google.com/apikey".into()),
         "schluessel-grok" => Ok("https://console.x.ai/team/default/api-keys".into()),
+        "schluessel-openrouter" => Ok("https://openrouter.ai/keys".into()),
+        "nutzung-chatgpt" => Ok("https://chatgpt.com/settings/usage".into()),
         _ => Err("Diese Seite gibt es nicht.".into()),
     }
+}
+
+/// Öffnet eine Adresse im Browser des Systems. Woher sie kommt, entscheidet der Aufrufer, nie die Oberfläche.
+pub fn browser(url: &str) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    let r = std::process::Command::new("/usr/bin/open").arg(url).spawn();
+    // Der Explorer liest Kommas in einer Adresse als Trennzeichen, dieser Weg nicht
+    #[cfg(target_os = "windows")]
+    let r = std::process::Command::new("rundll32").arg("url.dll,FileProtocolHandler").arg(url).spawn();
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    let r = std::process::Command::new("xdg-open").arg(url).spawn();
+    r.map(|_| ()).map_err(|_| "Der Browser ließ sich nicht öffnen.".into())
 }
 
 /// Beschreibung der neuesten Version. Sie liegt immer im selben Release mit dem festen Namen „updates“.
@@ -80,7 +94,7 @@ mod tests {
         assert_eq!(updates().is_some(), !a.github.is_empty());
         assert!(updates().is_none_or(|u| !u.contains("/releases/latest/") && !u.contains(['?', '{'])), "Vorabversionen zählen mit, und die Adresse verrät nichts über dich");
         assert!(seite("mitmachen").unwrap().ends_with("/mitmachen"));
-        assert!(bp_core::anbieter::ALLE.iter().all(|a| seite(&format!("schluessel-{}", a.id())).is_ok_and(|u| u.starts_with("https://"))));
+        assert!(bp_core::anbieter::ALLE.iter().filter(|a| !a.abo()).all(|a| seite(&format!("schluessel-{}", a.id())).is_ok_and(|u| u.starts_with("https://"))));
         assert!(seite("https://example.org").is_err());
     }
 }

@@ -163,6 +163,7 @@ export function Start({ first, onDone, onClose }: { first?: boolean; onDone: (co
         {step === 'fertig' && page('Jetzt kommt dein erster Beleg. Nimm am besten eine einfache Rechnung, zum Beispiel vom Telefonanbieter.', <>
           <div className={`first-drop ${over ? 'on' : ''}`}><FileText size={34} /><b>{over ? 'Hier loslassen' : 'Zieh eine Rechnung hierher'}</b><small>PDF oder Foto, auch mehrere auf einmal</small><Button kind="primary" icon={<Upload size={15} />} onClick={() => files.current?.click()}>Beleg auswählen</Button></div>
           <input ref={files} type="file" hidden multiple accept=".pdf,.jpg,.jpeg,.png,.heic,.heif,.tif,.tiff" onChange={(e) => { const l = [...(e.target.files ?? [])]; if (l.length) finish(l) }} />
+          <p className="tip">Hast du ein AI-Abo? Damit lässt du dir Konten vorschlagen, ein API-Schlüssel ist nicht nötig. Du richtest es später unter „Einstellungen“, „AI-Zugriff“ ein. Bis dahin ist die AI aus.</p>
         </>)}
 
         <p className="start-error" role="alert">{error}</p>

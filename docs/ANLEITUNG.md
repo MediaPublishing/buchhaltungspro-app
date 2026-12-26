@@ -70,27 +70,54 @@ Unter **Einstellungen › Sicherung und Daten** änderst du deine Antwort. **Jet
 
 ## AI nutzen
 
-Ab Version 0.3.0. AI ist freiwillig und von Haus aus aus. Alles in Buchhaltungspro funktioniert auch ohne sie. Es gibt zwei Wege: einen AI-Anbieter direkt in der App oder deine eigene AI-App.
+AI ist freiwillig und von Haus aus aus. Alles in Buchhaltungspro funktioniert auch ohne sie. Hast du ein AI-Abo, brauchst du keinen API-Schlüssel. Alle Wege stehen unter **Einstellungen › AI-Zugriff**.
 
-Für den Anbieter brauchst du einen eigenen API-Schlüssel von OpenAI, Claude, Gemini oder Grok. Der Anbieter rechnet die Nutzung mit dir ab.
+| Dein Abo | So geht es |
+|---|---|
+| ChatGPT | direkt in Buchhaltungspro, ab Version 0.4.0 |
+| Claude | über die Claude-App |
+| Gemini | über Antigravity, die AI-App von Google |
+| Grok | über Grok Build, die AI-App von xAI |
 
-1. Öffne **Einstellungen › AI-Zugriff** und wähle den Anbieter. Der Knopf dort öffnet die Seite, auf der du den Schlüssel anlegst. Bei Gemini braucht der Schlüssel eine aktive Abrechnung.
-2. Hinterlege den Schlüssel. Er liegt auf dem Mac im Schlüsselbund, unter Windows in der Anmeldeinformationsverwaltung.
+Claude erlaubt die Anmeldung mit dem Abo in fremden Apps nicht. Bei Gemini und Grok ist der Weg ebenfalls die eigene AI-App, siehe [Eigene AI-App verbinden](#eigene-ai-app-verbinden). Anmeldedaten anderer Programme liest Buchhaltungspro nie.
+
+### Mit ChatGPT anmelden
+
+1. Klicke bei ChatGPT auf **Continue with ChatGPT**. Dein Browser öffnet sich, dort meldest du dich an und stimmst zu.
+2. Geh zurück zu Buchhaltungspro. Dort stehen jetzt die E-Mail deines Kontos und die Modelle, die es anbietet.
 3. Klicke im Belegeingang auf **AI fragen**, beim Import einer Tabelle auf **AI ordnet zu** oder öffne links den **AI-Chat**.
 
-Vor dem ersten Senden siehst du den Empfänger und die Daten im Wortlaut. Ohne dein Ja geht nichts hinaus. Die Zustimmung gilt je Firma, Anbieter und Zweck, und du kannst sie widerrufen. Bilder und PDF-Dateien verlassen den Rechner dabei nicht, nur der gelesene Text.
+Die Anfragen zählen zur Nutzung deines ChatGPT-Abos. Ist seine Grenze erreicht, sagt es die App, und **Nutzung verwalten** öffnet die passende Seite bei ChatGPT. Auf einen API-Schlüssel weicht sie nie von selbst aus. Für ein anderes Konto meldest du dich ab und neu an. Beim Abmelden gibt die App den Zugang bei OpenAI zurück und löscht ihn von deinem Rechner.
+
+### API-Schlüssel oder OpenRouter
+
+Dieser Weg steht eingeklappt unter den Abos. Ein API-Schlüssel von OpenAI, Claude, Gemini oder Grok rechnet jede Anfrage einzeln mit dir ab. Bei Gemini braucht er eine aktive Abrechnung, bei Grok Guthaben.
+
+OpenRouter ist kein Abo. Es kostet Guthaben und gibt die Daten an den Anbieter des gewählten Modells weiter. Du verbindest es per Klick, auf Wunsch mit einem Limit in US-Dollar, oder trägst einen Schlüssel von Hand ein.
+
+Anmeldung und Schlüssel liegen auf dem Mac im Schlüsselbund, unter Windows in der Anmeldeinformationsverwaltung.
+
+### Was hinausgeht
+
+Vor dem ersten Senden siehst du den Empfänger und die Daten im Wortlaut. Ohne dein Ja geht nichts hinaus. Die Zustimmung gilt je Firma, Anbieter und Zweck, und du kannst sie widerrufen. Für dein ChatGPT-Abo und einen Schlüssel von OpenAI gibst du sie getrennt. Bilder und PDF-Dateien verlassen den Rechner dabei nicht, nur der gelesene Text.
 
 Die AI schlägt vor, du bestätigst unter **Vorschläge**. Ihre Antworten können falsch sein.
 
-Ein Abo wie Claude Pro oder ChatGPT Plus lässt sich hier in der App nicht nutzen. Verbinde dafür deine eigene AI-App.
+### Was bei der AI noch nicht geprüft ist
+
+- Die Anmeldung mit ChatGPT ist auf dem Mac mit einem echten Abo geprüft, unter Windows bisher nur mit einem nachgestellten Dienst.
+- Die Verbindung mit OpenRouter ist noch nicht mit einem echten Konto geprüft, bisher nur mit einem nachgestellten Dienst.
+- Die Erweiterung für Claude ist noch nicht mit der echten Claude-App geprüft. Klappt sie bei dir nicht, nimm den Weg von Hand.
 
 ## Eigene AI-App verbinden
 
-Ab Version 0.3.0. MCP ist eine gemeinsame Sprache, über die eine AI-App andere Programme auf deinem Rechner benutzen kann. Die Verbindung läuft nur auf deinem Rechner und ist aus dem Netzwerk nicht erreichbar.
+MCP ist eine gemeinsame Sprache, über die eine AI-App andere Programme auf deinem Rechner benutzen kann. Die Verbindung läuft nur auf deinem Rechner und ist aus dem Netzwerk nicht erreichbar.
 
-1. Öffne **Einstellungen › AI-Zugriff** und erlaube **Lesen**, **Vorschlagen** oder beides. Die Freigabe gilt für die Firma, die gerade offen ist.
-2. Wähle deine AI-App und folge den Schritten, alles Nötige lässt sich dort kopieren. Es gibt sie für Claude Desktop, Claude Code, ChatGPT-Desktop, Codex, Antigravity, Gemini CLI und Grok Build. Für andere Apps stehen dort Programm und Argument.
+1. Öffne **Einstellungen › AI-Zugriff** und klicke auf **Claude verbinden**, **Gemini verbinden** oder **Grok verbinden**. Die App fragt, ob deine AI-App lesen darf. Die Freigabe gilt für die Firma, die gerade offen ist. **Vorschlagen** erlaubst du mit dem Schalter darunter.
+2. Folge den Schritten für deine AI-App, alles Nötige lässt sich dort kopieren. Es gibt sie für Claude Desktop, Claude Code, ChatGPT-Desktop, Codex, Antigravity, Gemini CLI und Grok Build. Für andere Apps stehen dort Programm und Argument.
 3. Starte die AI-App neu.
+
+Bei Claude Desktop geht es ab Version 0.4.0 kürzer: **Erweiterung für Claude öffnen** legt eine Datei an und öffnet sie mit der Claude-App, dort bestätigst du die Installation. Die Verbindung bleibt nach einem Update von Buchhaltungspro bestehen. Die Einstellungen anderer Programme ändert Buchhaltungspro nicht.
 
 ChatGPT im Browser und Grok im Browser oder in den Grok-Apps können sich nicht verbinden, weil sie kein Programm auf deinem Rechner starten.
 
@@ -132,7 +159,7 @@ Belege und Buchungen verlassen den Rechner nur, wenn du sie exportierst oder ein
 ## Was die App nicht kann
 
 - Bank, ELSTER, DATEV und E-Mail sind nicht direkt verbunden.
-- Die AI bucht nicht. Sie braucht deinen eigenen API-Schlüssel oder deine eigene AI-App.
+- Die AI bucht nicht. Sie braucht dein eigenes AI-Abo oder einen API-Schlüssel.
 - Lohnabrechnung, Shop-Anbindung, Kostenstellen und mehrere Nutzer gibt es nicht.
 - Die Kasse ist ein Kassenbuch, keine Registrierkasse mit technischer Sicherheitseinrichtung.
 - DATEV-Datei, XRechnung und SEPA-Datei sind nicht amtlich geprüft. Teste die erste Datei jeder Art mit deiner Kanzlei, deinem Empfänger und deiner Bank.

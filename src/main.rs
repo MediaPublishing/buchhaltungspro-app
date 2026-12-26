@@ -1,7 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 //! Schlanke Fensterhülle: reicht Aufrufe der Oberfläche an die Kernlogik weiter und sichert Dateien.
 use base64::{engine::general_purpose::STANDARD as B64, Engine};
-use bp_core::api::App;
+use bp_core::{anbieter::Anbieter, api::App};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::{
@@ -11,6 +11,8 @@ use std::{
 use tauri::{Manager, State, WebviewUrl, WebviewWindowBuilder};
 use tauri_plugin_dialog::DialogExt;
 
+mod anmeldung;
+mod erweiterung;
 mod links;
 mod mcp;
 mod netz;
@@ -33,6 +35,29 @@ struct Args {
     script: Option<PathBuf>,
     /// Prüfungen ohne Demo-Firma, also so, wie ein neuer Nutzer die App sieht
     fresh: bool,
+}
+
+impl Args {
+    /// Prüfungen erreichen weder AI-Anbieter noch den Schlüsselspeicher des Systems, und sie öffnen keinen Browser
+    fn pruefung(&self) -> bool {
+        self.screenshot.is_some() || self.script.is_some()
+    }
+}
+
+/// Konten für die AI. In einer Prüfung ruft die App die Seite selbst ab, und nur bei einem nachgestellten Server auf diesem Rechner.
+fn ki_konten(args: &Args) -> anmeldung::Konten {
+    let pruefung = args.pruefung();
+    let ordner = args.data_dir.clone().or_else(|| mcp::data_dir().filter(|_| !pruefung));
+    let oeffner: Box<dyn Fn(&str) -> Result<(), String> + Send + Sync> = if pruefung {
+        Box::new(|url| {
+            let a = bp_core::anbieter::Anfrage { url: url.into(), kopf: vec![], inhalt: None, strom: false };
+            std::thread::spawn(move || drop(bp_core::ki::Leitung::senden(&netz::Netz::neu(true), &a)));
+            Ok(())
+        })
+    } else {
+        Box::new(links::browser)
+    };
+    anmeldung::Konten::neu(tresor::Bund::neu(pruefung), netz::Netz::neu(pruefung), ordner, oeffner)
 }
 
 fn parse_args() -> Args {
@@ -58,11 +83,15 @@ struct Shell {
     args: Args,
     /// Sicherung, die der Mensch gerade im Dialog gewählt hat
     picked: Mutex<Option<PathBuf>>,
-    /// Leitung und Schlüsselspeicher für die AI in der App
-    ki: Arc<(netz::Netz, tresor::Bund)>,
+    /// Leitung und Konten für die AI in der App
+    ki: Arc<(netz::Netz, anmeldung::Konten)>,
 }
 
 impl Shell {
+    fn pruefung(&self) -> bool {
+        self.args.pruefung()
+    }
+
     fn app(&self) -> Result<Arc<App>, String> {
         self.app.get().cloned().unwrap_or_else(|| Err("Die Datenbank ist noch nicht bereit.".into()))
     }
@@ -322,16 +351,7 @@ fn forget_crash(h: tauri::AppHandle, sh: State<'_, Shell>) {
 #[tauri::command]
 fn open_page(sh: State<'_, Shell>, page: String) -> Result<(), String> {
     let url = links::seite(&page)?;
-    if sh.args.screenshot.is_some() {
-        return Ok(());
-    }
-    #[cfg(target_os = "macos")]
-    let r = std::process::Command::new("/usr/bin/open").arg(url).spawn();
-    #[cfg(target_os = "windows")]
-    let r = std::process::Command::new("explorer").arg(url).spawn();
-    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-    let r = std::process::Command::new("xdg-open").arg(url).spawn();
-    r.map(|_| ()).map_err(|e| e.to_string())
+    if sh.args.screenshot.is_some() { Ok(()) } else { links::browser(&url) }
 }
 
 /// Fragt den gewählten AI-Anbieter. Ohne Zustimmung und Schlüssel endet der Aufruf im Rechenkern.
@@ -345,13 +365,84 @@ async fn ki(sh: State<'_, Shell>, was: String, params: Value) -> Result<Value, S
 #[tauri::command]
 async fn ki_schluessel(sh: State<'_, Shell>, anbieter: String, schluessel: String) -> Result<bool, String> {
     let (app, k) = (sh.app()?, sh.ki.clone());
-    let a = bp_core::anbieter::Anbieter::von(&anbieter).ok_or("Diesen Anbieter gibt es nicht.")?;
+    let a = Anbieter::von(&anbieter).ok_or("Diesen Anbieter gibt es nicht.")?;
     tauri::async_runtime::spawn_blocking(move || {
-        let da = k.1.setzen(a, &schluessel)?;
+        if a.abo() {
+            return Err("Bei ChatGPT meldest du dich an, einen Schlüssel gibt es dort nicht.".into());
+        }
+        let da = k.1.bund.setzen(a, &schluessel)?;
         app.ki_hinterlegt(a, da).map(|_| da)
     })
     .await
     .map_err(|_| "Der Schlüssel ließ sich nicht hinterlegen.".to_string())?
+}
+
+/// Führt etwas mit den Konten aus, ohne das Fenster anzuhalten
+async fn konten<T: Send + 'static>(sh: State<'_, Shell>, f: impl FnOnce(&App, &anmeldung::Konten) -> Result<T, String> + Send + 'static) -> Result<T, String> {
+    let (app, k) = (sh.app()?, sh.ki.clone());
+    tauri::async_runtime::spawn_blocking(move || f(&app, &k.1)).await.map_err(|_| "Programmfehler: Dieser Schritt hat nicht geklappt. Deine Daten sind unverändert.".to_string())?
+}
+
+/// Ob ChatGPT angemeldet ist und mit welcher E-Mail. Tokens kommen nie in die Oberfläche.
+#[tauri::command]
+async fn abo_status(sh: State<'_, Shell>) -> Result<Value, String> {
+    konten(sh, |app, k| {
+        let s = k.status()?;
+        // Der Schlüsselspeicher entscheidet, die Datenbank merkt es sich nur
+        app.ki_hinterlegt(Anbieter::ChatGpt, s["angemeldet"] == true || s["abgelaufen"] == true)?;
+        Ok(s)
+    })
+    .await
+}
+
+/// Meldet im Browser bei ChatGPT an. Endet mit dem Ergebnis, einem Abbruch oder nach fünf Minuten.
+#[tauri::command]
+async fn abo_anmelden(sh: State<'_, Shell>) -> Result<Value, String> {
+    konten(sh, |app, k| {
+        let s = k.anmelden()?;
+        app.ki_hinterlegt(Anbieter::ChatGpt, true).map(|_| s)
+    })
+    .await
+}
+
+/// Bricht das Warten auf den Browser ab, bei ChatGPT und bei OpenRouter
+#[tauri::command]
+fn abo_abbrechen(sh: State<'_, Shell>) {
+    sh.ki.1.abbrechen();
+}
+
+/// Meldet ab. Liefert, ob OpenAI den Widerruf bestätigt hat.
+#[tauri::command]
+async fn abo_abmelden(sh: State<'_, Shell>) -> Result<bool, String> {
+    konten(sh, |app, k| {
+        let bestaetigt = k.abmelden()?;
+        app.ki_hinterlegt(Anbieter::ChatGpt, false).map(|_| bestaetigt)
+    })
+    .await
+}
+
+/// Verbindet OpenRouter im Browser, auf Wunsch mit einem Limit in US-Dollar
+#[tauri::command]
+async fn openrouter_verbinden(sh: State<'_, Shell>, limit: Option<f64>) -> Result<(), String> {
+    konten(sh, move |app, k| {
+        k.openrouter(limit)?;
+        app.ki_hinterlegt(Anbieter::OpenRouter, true)
+    })
+    .await
+}
+
+/// Stellt die Erweiterung für Claude zusammen und öffnet sie mit der Claude-App
+#[tauri::command]
+async fn claude_erweiterung(h: tauri::AppHandle, sh: State<'_, Shell>) -> Result<Value, String> {
+    let (dir, eigener, pruefung) = (data_dir(&h, &sh.args)?, sh.args.data_dir.clone(), sh.pruefung());
+    tauri::async_runtime::spawn_blocking(move || {
+        let datei = erweiterung::erstellen(&dir, eigener.as_deref())?;
+        // Prüfungen öffnen nie eine fremde App
+        let offen = if pruefung { cfg!(debug_assertions) && std::env::var_os("BP_PRUEF_OHNE_CLAUDE").is_none() } else { erweiterung::oeffnen(&datei) };
+        Ok(json!({ "datei": datei.display().to_string(), "offen": offen }))
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 /// Was die eigene AI-App braucht, um Buchhaltungspro zu starten
@@ -390,16 +481,14 @@ fn main() {
         std::process::exit(mcp::run(args.data_dir));
     }
     let quiet = args.screenshot.is_some();
-    // Prüfungen erreichen weder AI-Anbieter noch den Schlüsselspeicher des Systems
-    let pruefung = quiet || args.script.is_some();
     #[cfg(target_os = "macos")]
     let front = if quiet { snapshot::frontmost() } else { None };
     let run = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(update::Gefunden::default())
-        .manage(Shell { app: OnceLock::new(), args: args.clone(), picked: Mutex::new(None), ki: Arc::new((netz::Netz::neu(pruefung), tresor::Bund::neu(pruefung))) })
-        .invoke_handler(tauri::generate_handler![init, api, save_file, save_folder, pick_folder, pick_backup, backup, restore, reveal, view_ready, script_log, diagnose, forget_crash, open_page, mcp_setup, ki, ki_schluessel, update::update_status, update::update_check, update::update_install, update::update_restart])
+        .manage(Shell { app: OnceLock::new(), args: args.clone(), picked: Mutex::new(None), ki: Arc::new((netz::Netz::neu(args.pruefung()), ki_konten(&args))) })
+        .invoke_handler(tauri::generate_handler![init, api, save_file, save_folder, pick_folder, pick_backup, backup, restore, reveal, view_ready, script_log, diagnose, forget_crash, open_page, mcp_setup, ki, ki_schluessel, abo_status, abo_anmelden, abo_abbrechen, abo_abmelden, openrouter_verbinden, claude_erweiterung, update::update_status, update::update_check, update::update_install, update::update_restart])
         .setup(move |app| {
             #[cfg(target_os = "macos")]
             if quiet {

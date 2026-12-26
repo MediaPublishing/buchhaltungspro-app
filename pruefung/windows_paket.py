@@ -28,6 +28,7 @@ def need(ok, what):
 
 subprocess.run([SETUP, "/S", f"/D={DIR}"], timeout=300, check=True)
 need(EXE.exists(), "installiert ohne Administratorrechte")
+need((DIR / "buchhaltungspro-start.exe").exists(), "das Startprogramm für die Erweiterung in Claude liegt daneben")
 menu = list((pathlib.Path(os.environ["APPDATA"]) / "Microsoft/Windows/Start Menu/Programs").rglob("Buchhaltungspro*.lnk"))
 need(len(menu) == 1, "ein Eintrag im Startmenü")
 

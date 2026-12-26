@@ -10,7 +10,7 @@ Buchhaltungspro läuft auf Mac (Apple Silicon, ab macOS 12) und Windows (64 Bit,
 |---|---|
 | `core/` | Rechenkern ohne Oberfläche: Konten, Steuern, Buchungen, Abgleich, Auswertungen, DATEV, PDF, Demo-Firma. Einziger Zugang: `App::call(methode, json)` |
 | `recognition/` | Texterkennung und Seitenbilder mit Bordmitteln: PDFKit und Vision auf dem Mac, Windows.Data.Pdf und Windows.Media.Ocr unter Windows (`win.rs`). PDF-Text liest dort `pdftext.rs` |
-| `src/` | Tauri-Hülle: Fenster, Dateidialoge, Prüfbilder, Links nach außen (`links.rs`), Updates (`update.rs`), Start für die eigene AI-App (`mcp.rs`), Leitung und Schlüsselspeicher für AI-Anbieter (`netz.rs`, `tresor.rs`) |
+| `src/` | Tauri-Hülle: Fenster, Dateidialoge, Prüfbilder, Links nach außen (`links.rs`), Updates (`update.rs`), Start für die eigene AI-App (`mcp.rs`), Leitung, Schlüsselspeicher und Anmeldung für AI-Anbieter (`netz.rs`, `tresor.rs`, `anmeldung.rs`) |
 | `ui/` | Oberfläche in React und TypeScript. Nur `ui/src/host.ts` kennt die Hülle |
 | `hilfe/` | `hilfe.json` mit allen Hilfetexten und häufigen Fragen |
 | `pruefung/` | Skripte, die die laufende App bedienen |
@@ -56,26 +56,32 @@ Die AI-App startet das Programm mit dem Wort `mcp` und spricht mit ihm über Ein
 
 Die Schritte zum Verbinden stehen in `steps` (`src/mcp.rs`) und folgen der Dokumentation der Hersteller, Stand 25.12.2026. Eine neue App kommt erst dazu, wenn ihr Weg belegt ist. Für Windows ist der Speicherort nur bei Claude Desktop belegt, sonst nennt die App keinen.
 
+Für Claude Desktop baut `src/erweiterung.rs` eine Desktop-Erweiterung (`.mcpb`, Manifest 0.3, Typ `binary`) in den Datenordner und öffnet sie nach Bestätigung mit der Claude-App. Ob ein Manifest auf ein Programm außerhalb des Pakets zeigen darf, ist nicht belegt. Deshalb liegt ein kleines Startprogramm im Paket (`src/start.rs`, gebaut als `buchhaltungspro-start` neben der App). Es sucht Buchhaltungspro dort, wo es beim Einrichten lag, dann an den üblichen Orten, und reicht Ein- und Ausgabe durch. Nach einem Update der App bleibt es gültig. Einstellungen fremder Programme ändert die App nicht.
+
 ### AI-Anbieter
 
-Alles steht hinter einem Schalter, der von Haus aus aus ist. Die Angaben zu Adressen, Kopfzeilen, Feldern und Fehlern stammen aus der Dokumentation der Anbieter, Stand 25.12.2026.
+Alles steht hinter einem Schalter, der von Haus aus aus ist. Die Angaben zu Adressen, Kopfzeilen, Feldern und Fehlern stammen aus der Dokumentation der Anbieter, Stand 26.12.2026.
 
-- `core/src/anbieter.rs` kennt die Eigenheiten von OpenAI, Claude, Gemini und Grok: Anfrage bauen, Antwort auspacken, Modell-Liste, Fehlergründe. Es verbindet sich nie selbst. `Zugang` hat bisher nur den Fall `Schluessel`, eine zweite Anmeldeart wäre ein weiterer Fall.
-- `core/src/ki.rs` entscheidet. `App::fragen` ist der einzige Weg hinaus: Zustimmung für Firma, Anbieter und Zweck, dann Schlüssel, dann Protokoll, dann Senden. Die Vorschau baut die Daten mit denselben Funktionen wie die Anfrage.
+- `core/src/anbieter.rs` kennt die Eigenheiten von OpenAI, Claude, Gemini, Grok, OpenRouter und dem ChatGPT-Abo: Anfrage bauen, Antwort oder Strom auspacken, Modell-Liste, Fehlergründe. Es verbindet sich nie selbst. `Zugang` ist entweder `Schluessel` oder `Abo`.
+- `core/src/ki.rs` entscheidet. `App::fragen` ist der einzige Weg hinaus: Zustimmung für Firma, Anbieter und Zweck, dann Schlüssel oder Anmeldung, dann Protokoll, dann Senden. Ein anderer Anbieter springt nie ein. Die Vorschau baut die Daten mit denselben Funktionen wie die Anfrage.
 - Antworten kommen in einem festen Schema. Alles darüber hinaus zählt nicht, und mehr als ein Vorschlag in `ai_proposals` wird nie daraus. Der Chat wählt Werkzeuge über ein Feld dieses Schemas. Seine Leseergebnisse gehen erst hinaus, wenn der Mensch sie freigibt.
-- `src/netz.rs` sendet ohne Umleitungen, ohne Kennung der App und ohne Wiederholung. Prüfungen (`--script`, `--screenshot`) erreichen nie das Internet, nur einen Dienst unter `BP_PRUEF_AI=http://127.0.0.1:<Port>`.
-- `src/tresor.rs` und `src/tresor_win.rs` legen Schlüssel im Schlüsselbund oder in der Anmeldeinformationsverwaltung ab, Dienst `app.buchhaltungspro.desktop`. In der Datenbank steht nur, dass es einen gibt (`ki:da:<Anbieter>`). Prüfungen nehmen immer den Arbeitsspeicher.
+- Beim Abo gilt: `store:false`, `stream:true`, keine gesperrten Felder. Fertig ist eine Antwort erst mit `response.completed`. Ob das Abo `text.format` annimmt, ist nicht belegt. Lehnt es das Feld ab, geht dieselbe Anfrage genau einmal ohne es hinaus, mit dem Schema in der Anweisung. Lehnt es den Zugang ab, wird er einmal erneuert.
+- `src/anmeldung.rs` meldet mit PKCE, `state` und `nonce` im Systembrowser an und verbindet OpenRouter. Der Empfänger lauscht auf 127.0.0.1, nur während der Anmeldung und höchstens fünf Minuten, und zeigt für jeden Aufruf dieselbe Seite. Das ID-Token prüft `jsonwebtoken`. Erneuert wird fünf Minuten vor Ablauf unter einer Dateisperre (`anmeldung.sperre`), damit nie zwei Programme zugleich erneuern. Die Gerätekennung steht in `geraet.txt` neben der Datenbank und kommt in keine Sicherung.
+- `src/netz.rs` sendet ohne Umleitungen, ohne Kennung der App und ohne Wiederholung, mit Frist und Größengrenze auch für den Strom. Prüfungen (`--script`, `--screenshot`) erreichen nie das Internet, nur einen Dienst unter `BP_PRUEF_AI=http://127.0.0.1:<Port>`.
+- `src/tresor.rs` und `src/tresor_win.rs` legen Schlüssel im Schlüsselbund oder in der Anmeldeinformationsverwaltung ab, Dienst `app.buchhaltungspro.desktop`. In der Datenbank steht nur, dass es einen gibt (`ki:da:<Anbieter>`). Die Anmeldung mit ChatGPT ist ein ganzer Satz aus mehreren Werten. Windows fasst 2.560 Bytes je Eintrag, deshalb liegt er in Teilen in einem von zwei Fächern. Der Zeiger mit Prüfsumme wechselt erst, wenn alle Teile stehen, ein abgebrochenes Schreiben mischt also nie alt und neu. Prüfungen nehmen immer den Arbeitsspeicher.
 - Eine zurückgespielte Sicherung schaltet die AI aus und löscht alle Zustimmungen.
 
-Voreingestellte Modelle stehen in `Anbieter::standard`. Der Mensch kann jedes aus der Liste des Anbieters wählen oder eine Kennung eintragen.
+Voreingestellte Modelle stehen in `Anbieter::standard`. Der Mensch kann jedes aus der Liste des Anbieters wählen oder eine Kennung eintragen. Beim ChatGPT-Abo gibt es nur, was das Konto anbietet, in dessen Reihenfolge.
+
+Nicht gebaut: eine Claude-Anmeldung in der App, weil Anthropic sie fremden Apps untersagt, und Aufrufe der Programme von Claude, Google oder xAI im Hintergrund. Anmeldedaten anderer Programme liest die App nie, auch nicht die von Codex.
 
 ## Hilfe
 
 `hilfe/hilfe.json` hat zwei Teile. `bildschirme` ist nach dem Namen der Ansicht aus `ui/src/main.tsx` geordnet: `titel`, `kurz`, `schritte` und `faq` mit den Kennungen passender Fragen. `faq` ist eine Liste mit `id`, `thema`, `frage`, `antwort` (Absätze) und `suche` (weitere Suchwörter). Alles ist reiner Text ohne Auszeichnung, auch die Webseite kann die Datei so lesen. `core/tests/hilfe.rs` meldet eine Ansicht ohne Hilfe und Verweise ins Leere.
 
-## Nicht amtlich geprüft
+## Noch nicht geprüft
 
-`core/src/pruefstand.rs` führt XRechnung, SEPA, DATEV sowie Konten und Kennzahlen 2027. Solange `proof` leer ist, zeigt die App den Hinweis an allen passenden Stellen. Er verschwindet erst, wenn dort eine vorhandene Datei unter `docs/nachweise/` steht, ein Test vergleicht beides. Den Ordner gibt es noch nicht, weil noch kein Nachweis vorliegt. Ein Nachweis enthält: was geprüft wurde, womit (Prüfprogramm samt Version oder Name der prüfenden Stelle), wann, mit welcher Version der App, die geprüften Dateien aus der Demo-Firma und das vollständige Ergebnis. Eine eigene Durchsicht zählt nicht.
+`core/src/pruefstand.rs` führt XRechnung, SEPA, DATEV sowie Konten und Kennzahlen 2027, dazu die Anmeldung mit ChatGPT, OpenRouter und die Erweiterung für Claude. Die drei Sätze zur AI stehen genauso in der Anleitung unter „Was bei der AI noch nicht geprüft ist“ und sonst nirgends. Ist einer davon mit einem echten Konto geprüft, trägst du den Nachweis in `proof` ein und löschst den Satz in der Anleitung. Ein Test hält beides zusammen, die Hinweise in der App verschwinden von selbst. Solange `proof` leer ist, zeigt die App den Hinweis an allen passenden Stellen. Er verschwindet erst, wenn dort eine vorhandene Datei unter `docs/nachweise/` steht, ein Test vergleicht beides. Ein Nachweis enthält: was geprüft wurde, womit (Prüfprogramm samt Version oder Name der prüfenden Stelle), wann, mit welcher Version der App, die geprüften Dateien aus der Demo-Firma und das vollständige Ergebnis. Eine eigene Durchsicht zählt nicht.
 
 ## Bauen
 
@@ -93,6 +99,8 @@ ui/node_modules/.bin/tauri build     # fertige App unter target/release/bundle
 Entsteht auf einem Windows-Rechner von GitHub, nur auf Knopfdruck: `gh workflow run windows.yml`. Der Lauf testet, bedient die App mit allen Prüfskripten, macht Bilder und baut das Installationsprogramm (`tauri.windows.conf.json`). Ergebnis holen mit `gh run download`. Tastenkürzel und Systemnamen unterscheidet `ui/src/host.ts` (`mod`, `keyLabel`, `DEVICE`).
 
 ### Herausgeben
+
+Haben sich Bibliotheken geändert, erzeugt `python3 herausgeben/lizenzen.py` die Liste `DRITTANBIETER.md` neu. Das Skript bricht ab, wenn eine Lizenz nicht zu GPL-3.0 passt.
 
 `herausgeben/mac.sh` baut die Mac-App, signiert sie mit einer vorhandenen Developer ID und erstellt die Installationsdatei. Mit dem Namen eines `notarytool`-Profils reicht es App und Datei bei Apple ein und heftet das Ergebnis an, ohne Profil wird nichts hochgeladen. Das Windows-Programm kommt aus dem Windows-Lauf. Beide Dateien und `SHA256SUMS.txt` gehören in ein Release mit der Versionsnummer aus `tauri.conf.json`. Danach in `site/_redirects` beide Ziele und in `site/index.html` Version und Dateigrößen anpassen und die Webseite neu veröffentlichen, sonst laden die Knöpfe weiter die alte Version.
 
@@ -152,6 +160,7 @@ pruefung/lauf.sh update target/pruefung/update                # Link zu GitHub, 
 pruefung/lauf.sh unlesbar target/pruefung/unlesbar            # Texterkennung fällt aus, Beleg bleibt und wird später gelesen
 pruefung/ai.sh target/pruefung/ai                             # AI-Zugriff mit nachgestellter AI-App, ruft danach ki.sh auf
 pruefung/ki.sh target/pruefung/ki                             # Alle vier AI-Anbieter, gespielt von einem lokalen Dienst
+pruefung/abo.sh target/pruefung/abo                           # ChatGPT-Abo, OpenRouter, Umstieg aus 0.3.0, Erweiterung für Claude
 pruefung/update-frage.sh target/pruefung/update-frage         # Zustimmung zur Suche, ein lokaler Server zählt die Anfragen
 pruefung/update-echt.sh target/pruefung/update-echt           # Nur Mac: richtig und falsch signiertes Update ganz einspielen
 pruefung/fertige-app.sh target/pruefung/fertig
@@ -171,7 +180,7 @@ Skripte laufen nur in der Entwicklungsfassung. Prüfbilder ohne `--data-dir` nut
 - Zur SEPA-Datei (pain.001.001.09): Beispieldateien gegen das Schema der Deutschen Kreditwirtschaft für die Fassungen 3.7 und 3.8 geprüft, mit der Spezifikation 3.9 verglichen, noch nicht bei einer Bank getestet. Vor dem ersten echten Lauf mit einer kleinen Überweisung testen.
 - Namen in der SEPA-Datei und im GiroCode wandelt `latin` in `core/src/sepa.rs` in lateinische Grundbuchstaben um. Gingen dabei Buchstaben verloren, gibt es keine Datei und keinen Code, sondern einen Hinweis auf den Kontakt oder die Firmendaten.
 - Fällt die Texterkennung aus, versucht `recognition/` es sechsmal über knapp acht Sekunden. Danach liegt der Beleg ungelesen im Eingang (`fields.unread`), `doc.reread` liest ihn neu. Auf dem Mac richtet das System sein Lesemodell für jedes neue Programm rund 45 Sekunden lang ein und legt es unter `~/Library/Caches` ab. In Messungen am 25.12.2026 missglückte das bei 12 GB freiem Platz (Platte zu 99 % voll) oft mit `CRImageReaderError error 1`. Danach scheiterte im selben Programm jeder Versuch, auch mit neuer Anfrage, älterer Fassung oder nach 45 Sekunden, und ein neuer Start half nicht immer. Mit 26 GB frei lief `cargo test` zweimal ohne diesen Fehler. Richteten sich im gemeinsamen Lauf von `pruefung/alle.sh` drei frisch gebaute Programme zugleich ein, kam er wieder: Einmal gelang der dritte Versuch, zweimal lag der Beleg ungelesen im Eingang. Die Ursache liegt in macOS und ist nicht geklärt. Tests mit echten Fotos (`recognition/tests/kernablauf.rs`, `seiten.rs`, `ausfall.rs`) können deshalb auf einem ausgelasteten Mac scheitern. Für Prüfungen lässt `BP_PRUEF_TEXTERKENNUNG=<Datei>` in der Entwicklungsfassung jedes Lesen scheitern, solange die Datei fehlt.
-- Die AI-Anbieter sind nur mit nachgestellten Antworten geprüft, noch nie mit einem echten Konto. Den Schlüsselbund und die Anmeldeinformationsverwaltung prüft `cargo test -p buchhaltungspro echter_speicher -- --ignored` mit einem erfundenen Eintrag, den es wieder entfernt. Nicht geprüft sind ganze Sitzungen mit echten AI-Apps.
+- Die Anmeldung mit ChatGPT ist auf dem Mac mit einem echten Abo geprüft, siehe `docs/nachweise/chatgpt-abo.md`. OpenRouter und die vier Schlüsselwege sind nur mit nachgestellten Antworten geprüft. Den Schlüsselbund und die Anmeldeinformationsverwaltung prüft `cargo test -p buchhaltungspro echter_speicher -- --ignored` mit einem erfundenen Eintrag, den es wieder entfernt. Nicht geprüft sind ganze Sitzungen mit echten AI-Apps.
 - Die Kasse ist ein Kassenbuch für eine offene Ladenkasse, keine Registrierkasse mit technischer Sicherheitseinrichtung.
 - Nicht enthalten: Bank-, ELSTER-, DATEV- und E-Mail-Verbindung, Lohn, Shop-Anbindung, Kostenstellen, mehrere Nutzer. Umsatzsteuer und EU-Meldung überträgst du selbst.
 - Updates auf dem Mac sind mit einem echten Release geprüft. Unter Windows spielt `pruefung/windows_update.py` ein ganzes Update mit Wegwerfschlüsseln auf dem Prüfrechner durch.

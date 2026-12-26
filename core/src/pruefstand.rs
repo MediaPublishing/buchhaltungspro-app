@@ -15,7 +15,7 @@ pub struct Stand {
     pub proof: &'static str,
 }
 
-pub const LIST: [Stand; 4] = [
+pub const LIST: [Stand; 7] = [
     Stand {
         id: "xrechnung",
         title: "XRechnung",
@@ -44,6 +44,28 @@ pub const LIST: [Stand; 4] = [
         needed: "Abgleich mit den veröffentlichten Kontenrahmen und den amtlichen Vordrucken für Umsatzsteuer und EÜR 2027.",
         proof: "",
     },
+    // Die drei Wege zur AI. Dieselben Sätze stehen in docs/ANLEITUNG.md unter „Was bei der AI noch nicht geprüft ist“ und sonst nirgends.
+    Stand {
+        id: "chatgpt",
+        title: "Anmeldung mit ChatGPT",
+        open: "Die Anmeldung mit ChatGPT ist noch nicht mit einem echten Abo geprüft, bisher nur mit einem nachgestellten Dienst.",
+        needed: "Anmelden, Konten vorschlagen lassen, chatten, Zugang erneuern und abmelden mit einem echten ChatGPT-Abo auf dem Mac.",
+        proof: "chatgpt-abo.md",
+    },
+    Stand {
+        id: "openrouter",
+        title: "OpenRouter",
+        open: "Die Verbindung mit OpenRouter ist noch nicht mit einem echten Konto geprüft, bisher nur mit einem nachgestellten Dienst.",
+        needed: "Verbinden per Klick mit Limit und eine Anfrage mit einem echten Konto bei OpenRouter.",
+        proof: "",
+    },
+    Stand {
+        id: "claude-erweiterung",
+        title: "Erweiterung für Claude",
+        open: "Die Erweiterung für Claude ist noch nicht mit der echten Claude-App geprüft. Klappt sie bei dir nicht, nimm den Weg von Hand.",
+        needed: "Installieren in Claude auf Mac und Windows, ein Aufruf und ein weiterer nach einem Update von Buchhaltungspro.",
+        proof: "",
+    },
 ];
 
 pub fn get(id: &str) -> Option<&'static Stand> {
@@ -66,16 +88,22 @@ mod tests {
     /// Nichts gilt als geprüft ohne einen Beleg, der wirklich im Projekt liegt
     #[test]
     fn ohne_beleg_gilt_nichts_als_geprueft() {
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../docs/nachweise");
+        let docs = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../docs");
+        let dir = docs.join("nachweise");
         for s in &LIST {
-            assert!(s.open.contains("nicht amtlich geprüft") && !s.needed.is_empty(), "{}", s.id);
+            assert!((s.open.contains("nicht amtlich geprüft") || s.open.contains("noch nicht mit ")) && !s.needed.is_empty(), "{}", s.id);
+            // Die Sätze zur AI stehen genau so lange in der Anleitung, wie sie gelten
+            if s.open.contains("noch nicht mit ") {
+                let anleitung = std::fs::read_to_string(docs.join("ANLEITUNG.md")).unwrap();
+                assert_eq!(anleitung.contains(s.open), s.proof.is_empty(), "{}: docs/ANLEITUNG.md passt nicht zum Prüfstand", s.id);
+            }
             if !s.proof.is_empty() {
                 let f = dir.join(s.proof);
                 assert!(f.is_file() && f.metadata().is_ok_and(|m| m.len() > 200), "{}: Beleg {} fehlt", s.id, f.display());
             }
         }
         let l = list();
-        for (id, s) in ["xrechnung", "sepa", "datev", "steuer2027"].iter().zip(l.as_array().unwrap()) {
+        for (id, s) in ["xrechnung", "sepa", "datev", "steuer2027", "chatgpt", "openrouter", "claude-erweiterung"].iter().zip(l.as_array().unwrap()) {
             assert_eq!((s["id"].as_str(), s["checked"].as_bool()), (Some(*id), Some(!s["proof"].as_str().unwrap().is_empty())));
         }
     }

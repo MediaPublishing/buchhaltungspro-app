@@ -9,7 +9,7 @@ pub const WORD: &str = "mcp";
 const CONF: &str = include_str!("../tauri.conf.json");
 
 /// Derselbe Ordner, den auch das Fenster nimmt
-fn data_dir() -> Option<PathBuf> {
+pub fn data_dir() -> Option<PathBuf> {
     let conf: Value = serde_json::from_str(CONF).ok()?;
     Some(dirs::data_dir()?.join(conf["identifier"].as_str()?))
 }

@@ -6,7 +6,7 @@ import { call, keyLabel, mod, reveal, saveFolder, SHOW_FILE, type Json } from '.
 import { Button, Empty, Loading, Page, rowProps, SearchInput, Segmented, Tag } from '../ui'
 import { DocForm, Preview, type DocHandle } from './Document'
 import { useSteps } from './Home'
-import { useKi } from './Ki'
+import { AboHinweis, useKi } from './Ki'
 
 export function useSamples() {
   const { toast } = useApp()
@@ -108,6 +108,7 @@ export function Inbox() {
   return (
     <Page wide title="Belegeingang" sub={list?.length ? `${plural(list.length, 'Beleg wartet', 'Belege warten')} auf deine Prüfung` : 'Alles geprüft'}
       actions={<>{safe > 1 && <Button icon={<CheckCheck size={16} />} busy={busy} onClick={all} title="Bucht alle Belege, bei denen Felder und Konto sicher erkannt sind">{safe} sichere buchen</Button>}{ki.aktiv && !!list?.length && <Button className="eng" aria-label={ki.stand || 'AI fragen'} icon={<Sparkles size={15} />} busy={!!ki.stand} title="Lässt deinen AI-Anbieter Konten für die offenen Belege vorschlagen. Gebucht wird nichts." onClick={ki.konten}>{ki.stand || 'AI fragen'}</Button>}<FolderButton /><UploadButton /></>}>
+      {!!list?.length && <AboHinweis />}
       {!!list?.length && coach && <Coach onClose={() => setSetting('einweisung', 'fertig')} />}
       {!list ? <Loading error={error} /> : !list.length && booked && counts.setup.booked && guide?.next ? (
         <div className="dropzone"><Empty icon={<PartyPopper size={34} />} title="Geschafft, dein Beleg ist gebucht" action={<div className="row"><Button kind="primary" icon={<ArrowRight size={15} />} onClick={() => go('home')}>Weiter: {guide.next.title}</Button><UploadButton kind="plain" /></div>}>So funktioniert es mit jedem weiteren Beleg. Konto und Steuer merke ich mir für diesen Lieferanten.</Empty></div>

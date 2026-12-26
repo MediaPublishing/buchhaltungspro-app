@@ -12,7 +12,7 @@ let vorher = 0
 
 await step('Schlüssel und Modelle', async () => {
   vorher = await buchungen(); await einstellungen()
-  check(/lässt es sich nicht nutzen/.test($('.ki').textContent) && /eigene AI-App/.test($('.ki').textContent), 'Zum Abo steht dort der Weg über die eigene AI-App')
+  check(!$('.schluessel').open, 'Die Schlüssel sind eingeklappt, zuerst steht das Abo'); $('.schluessel summary').click(); await sleep(150)
   await radio('OpenAI'); check($('.ki input').type === 'password' && !!btn('Schlüssel bei OpenAI anlegen'), 'Das Feld verdeckt den Schlüssel')
   await fill('Schlüssel für OpenAI', 'zwei worte', '.ki'); await click('Hinterlegen', '.ki'); await wait(() => /nicht wie ein Schlüssel aus/.test(toast()), 'Absage'); check(true, 'Offensichtlich Falsches wird nicht hinterlegt')
   await fill('Schlüssel für OpenAI', 'falsch-aber-moeglich', '.ki'); await click('Hinterlegen', '.ki'); await click('Liste von OpenAI laden'); await wait(() => /OpenAI lehnt den Schlüssel ab/.test(toast()), 'falscher Schlüssel'); check(!/falsch-aber/.test(toast()), 'Ein falscher Schlüssel führt zu einer klaren Meldung')

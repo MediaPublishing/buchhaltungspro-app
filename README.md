@@ -27,7 +27,7 @@ Installation und erste Schritte: **[Anleitung](docs/ANLEITUNG.md)**
 - **Monatsende:** Checkliste, Festschreibung, Storno statt Löschen, Änderungsprotokoll, Buchungsdatei im DATEV-Format.
 - **Umstieg:** Kontakte, offene Posten, Buchungen und Anfangsbestände aus CSV, Excel oder DATEV-Format, auch als ZIP, mit Prüfung vorab und Rücknahme.
 - **Hilfe:** Erklärung je Bildschirm und durchsuchbare Fragen, ohne Internet.
-- **AI:** Auf Wunsch schlägt OpenAI, Claude, Gemini oder Grok mit deinem eigenen API-Schlüssel Konten vor, oder du verbindest deine eigene AI-App über MCP. Von Haus aus ist das aus, vor dem ersten Senden fragt die App, und buchen kannst nur du.
+- **AI:** Auf Wunsch schlägt eine AI Konten vor und beantwortet Fragen, mit dem Abo, das du schon hast. ChatGPT geht direkt in der App, Claude, Gemini und Grok über deren eigene AI-App und MCP. API-Schlüssel und OpenRouter gehen auch. Von Haus aus ist das aus, vor dem ersten Senden fragt die App, und buchen kannst nur du. Was davon noch nicht mit echten Konten geprüft ist, steht in der [Anleitung](docs/ANLEITUNG.md#was-bei-der-ai-noch-nicht-geprüft-ist).
 - **Updates:** Ab 0.2.0 fragt die App beim ersten Start, ob sie einmal am Tag nach neuen Versionen suchen darf. Eingespielt wird nur, was du bestätigst.
 - **Außerdem:** Kassenbuch, Liquiditätsplanung, SEPA-Datei, mehrere Firmen, verschlüsselte Sicherung, Bedienung komplett per Tastatur, hell und dunkel.
 

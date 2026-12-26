@@ -7,7 +7,7 @@ export interface Account { no: string; name: string; kind: string; key: string; 
 export interface Tax { code: string; label: string; short: string; rate: number; kind: string; help: string }
 export interface ToastOpts { action?: { label: string; run: () => void }; error?: boolean }
 /** `body` steht unter dem Text und braucht ein breites Fenster, zum Beispiel für die Daten vor dem Senden */
-export interface Ask { title: string; text?: React.ReactNode; body?: React.ReactNode; ok: string; danger?: boolean; date?: string }
+export interface Ask { title: string; text?: React.ReactNode; body?: React.ReactNode; ok: string; danger?: boolean; date?: string; /** Nur eine Erklärung, es gibt nichts abzulehnen */ nurOk?: boolean }
 
 /** Erledigte erste Schritte einer Firma */
 export interface Setup { bank: boolean; tx: boolean; doc: boolean; address: boolean; booked: boolean }

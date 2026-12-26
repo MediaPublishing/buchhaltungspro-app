@@ -43,6 +43,19 @@ export const ki = <T = Json>(was: 'modelle' | 'kategorien' | 'tabelle' | 'chat',
   invoke<T>('ki', { was, params: { company, ...params } }).then((r) => { note(`ki.${was}`, true); return r }, (e) => { note(`ki.${was}`, false); throw e })
 /** Legt den Schlüssel in den Schlüsselspeicher des Systems, leer entfernt ihn. Auslesen kann ihn die Oberfläche nicht. */
 export const kiKey = (anbieter: string, schluessel: string) => invoke<boolean>('ki_schluessel', { anbieter, schluessel })
+/** Anmeldung mit dem ChatGPT-Abo. Tokens bekommt die Oberfläche nie, nur diesen Stand. */
+export interface AboStand { angemeldet: boolean; abgelaufen: boolean; nutzung?: boolean; email?: string }
+export const aboStatus = () => invoke<AboStand>('abo_status')
+/** Öffnet den Browser und wartet dort auf die Bestätigung, höchstens fünf Minuten */
+export const aboAnmelden = () => invoke<AboStand>('abo_anmelden').then((r) => { note('abo.anmelden', true); return r }, (e) => { note('abo.anmelden', false); throw e })
+/** Bricht das Warten auf den Browser ab, auch bei OpenRouter */
+export const aboAbbrechen = () => invoke<void>('abo_abbrechen')
+/** Liefert, ob OpenAI den Widerruf bestätigt hat. Auf diesem Gerät ist die Anmeldung danach in jedem Fall weg. */
+export const aboAbmelden = () => invoke<boolean>('abo_abmelden')
+/** Holt im Browser einen Schlüssel für OpenRouter, auf Wunsch mit einem Limit in US-Dollar */
+export const openrouterVerbinden = (limit: number | null) => invoke<void>('openrouter_verbinden', { limit })
+/** Stellt die Erweiterung für Claude zusammen und öffnet sie dort. `offen` ist falsch, wenn es keine Claude-App gibt. */
+export const claudeErweiterung = () => invoke<{ datei: string; offen: boolean }>('claude_erweiterung')
 export const KEYSTORE = isMac ? 'im Schlüsselbund deines Macs' : 'in der Anmeldeinformationsverwaltung von Windows'
 export interface UpdateStatus { ready: boolean; why: string; version: string; consent: 'offen' | 'ja' | 'nein'; last: string }
 export interface Found { version: string; current: string; notes: string }
