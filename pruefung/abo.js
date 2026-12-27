@@ -44,7 +44,7 @@ await step('Abmelden ohne Bestätigung', async () => {
 await step('Konten vorschlagen', async () => {
   const v = await api('ki.vorschau', { zweck: 'kategorien' }); let nein = ''
   await inv('ki', { was: 'kategorien', params: { company: await firma(), belege: v.pakete[0].belege } }).catch((e) => { nein = e }); check(/noch nicht zugestimmt/.test(nein), 'Ohne Zustimmung endet es im Rechenkern')
-  await nav('Belegeingang'); check(/ChatGPT-Abo wird genutzt/.test($('main .abo-hinweis').textContent) && !!btn('Nutzung verwalten', $('main .abo-hinweis')), 'Im Belegeingang steht, dass das Abo genutzt wird')
+  await nav('Belegeingang'); await wait(() => $('main .abo-hinweis'), 'Hinweis zum Abo'); check(/ChatGPT-Abo wird genutzt/.test($('main .abo-hinweis').textContent) && !!btn('Nutzung verwalten', $('main .abo-hinweis')), 'Im Belegeingang steht, dass das Abo genutzt wird')
   await click('AI fragen'); await wait(() => $('.modal .wortlaut'), 'Frage'); const t = $('.modal').textContent
   check(/Darf das an ChatGPT gehen/.test(t) && /dein ChatGPT-Abo/.test(t) && v.pakete[0].daten.belege.every((b) => $('.modal .wortlaut').textContent.includes(b.kontakt)), 'Vorher stehen die Daten im Wortlaut da'); await click('Zustimmen und senden', '.modal-foot')
   await wait(() => badge('Vorschläge') > 0, 'Vorschläge', 30000); check((await buchungen()) === vorher, `${badge('Vorschläge')} Vorschläge, gebucht ist nichts`)

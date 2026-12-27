@@ -121,7 +121,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        von: ["0.2.0", "0.3.0"]
+        von: ["0.2.0", "0.3.0", "0.4.0"]
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7

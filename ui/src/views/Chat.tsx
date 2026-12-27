@@ -1,6 +1,7 @@
 // Chat für Aufgaben in der App. Was die AI nachsehen will, zeigt die App vor dem Senden. Gebucht wird hier nie, Vorschläge warten unter „Vorschläge“.
 import { ArrowRight, Database, Send, Sparkles } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
+import { Antwort } from '../antwort'
 import { errText, useApp } from '../app'
 import { ki, type Json } from '../host'
 import { Button, Empty, Page } from '../ui'
@@ -56,7 +57,7 @@ export function Chat() {
         <div className="chat-log" role="log" aria-label="Gespräch">
           {!t.verlauf.length && <Empty icon={<Sparkles size={34} />} title="Was möchtest du wissen?" action={<div className="row">{FRAGEN.map((f) => <Button key={f} onClick={() => senden(f)}>{f}</Button>)}</div>}>Antworten einer AI können falsch sein und ersetzen keine Steuerberatung. Das Gespräch verschwindet, wenn du die App schließt.</Empty>}
           {t.verlauf.map((e, i) => e.von === 'app' ? <div key={i} className="chat-note">{e.vorschlag ? <><Sparkles size={14} /><span>Vorschlag angelegt. Gebucht ist nichts.</span><Button kind="ghost" icon={<ArrowRight size={14} />} onClick={() => go('vorschlaege')}>Prüfen</Button></> : <><Database size={14} /><span>{e.ergebnis?.fehler ? `Grund an ${name} gesendet: ${e.titel}` : e.ergebnis?.abgelehnt ? e.titel : `${e.titel} und an ${name} gesendet`}</span></>}</div>
-            : (e.text || e.oeffnen) && <div key={i} className={`chat-msg ${e.von}`}><small>{e.von === 'mensch' ? 'Du' : name}</small><p>{e.text}</p>{BEREICH[e.oeffnen] && <Button icon={<ArrowRight size={14} />} onClick={() => go(e.oeffnen)}>{BEREICH[e.oeffnen]} öffnen</Button>}</div>)}
+            : (e.text || e.oeffnen) && <div key={i} className={`chat-msg ${e.von}`}><small>{e.von === 'mensch' ? 'Du' : name}</small>{e.von === 'mensch' ? <p>{e.text}</p> : <Antwort text={e.text ?? ''} />}{BEREICH[e.oeffnen] && <Button icon={<ArrowRight size={14} />} onClick={() => go(e.oeffnen)}>{BEREICH[e.oeffnen]} öffnen</Button>}</div>)}
           {t.wartet && <section className="chat-ask" aria-label="Rückfrage"><h3>{t.wartet.ergebnis.fehler ? `Das hat nicht geklappt. Darf ${name} den Grund sehen?` : `${name} möchte das sehen: ${t.wartet.titel.replace(/ gelesen$/, '')}`}</h3>
             <Wortlaut data={[t.wartet.ergebnis]} />
             <div className="row"><Button kind="primary" onClick={() => zeigen(true)}>Senden</Button><Button onClick={() => zeigen(true, true)}>Senden und hier nicht mehr fragen</Button><Button kind="ghost" onClick={() => zeigen(false)}>Nicht senden</Button></div></section>}

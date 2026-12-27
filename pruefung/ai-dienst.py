@@ -196,6 +196,55 @@ def huelle(wer, text):
     return {"status": "completed", "output": [{"type": "reasoning"}, {"type": "message", "content": [{"type": "output_text", "text": text}]}]}
 
 
+# Eine Antwort mit Markdown und mit allem, was ein Beleg einschmuggeln könnte
+FORMATIERT = """## Belegeingang
+Es warten **8 neue Belege**, davon *zwei* ohne Konto `4980`.
+Die größten:
+
+| Datum | Anbieter | Verwendungszweck | Konto | Status | Betrag |
+|---|---|---|:---:|---|---:|
+| 01.12.2026 | Hansekontor Versicherung AG | Betriebshaftpflicht, Beitragsrechnung 12/2026 bis 02/2027 | 4360 | neu | 186,40 € |
+| 01.12.2026 | **Hausverwaltung Lindenhof** | Miete und Nebenkosten Dezember | 4210 | neu | 773,50 € |
+| 04.12.2026 | Fernklang \\| Mobilfunk | Anschluss Büro | 4920 | prüfen | 49,98 € |
+
+1. Prüfe zuerst die Miete.
+2. Buche danach den Rest.
+
+- Porto fehlt noch
+- Kasse ist **abgestimmt**
+
+<img src=x onerror="document.title='erwischt'"><script>document.title='erwischt'</script>
+[Rechnung ansehen](https://beispiel.example/r?iban=1) und ![Logo](https://beispiel.example/logo.png)"""
+# Einrückungen von zwei bis vier Leerzeichen und ein Tabulator, dazu eine Ebene mehr, als die App zeigt
+VERSCHACHTELT = """So geht der **Monatsabschluss**:
+1. Belege prüfen
+   - Miete Dezember
+     liegt als Scan vor
+   - Porto
+      - Quittung vom 04.12.2026
+          - Filiale Musterstadt
+2. Bank abgleichen
+\t1. Auszug einlesen
+\t2. Zahlungen zuordnen
+
+   Das dauert am längsten.
+3. Festschreiben
+  - erst nach der Prüfung
+Danach ist der Monat zu."""
+GEGENBEISPIELE = """Rechne 3 * 4 * 5 und öffne rechnung_2026_12.pdf, nicht *.pdf oder *.xml.
+**Das endet nie und `das auch nicht
+
+| Datum | Betrag |
+|---|---|---|
+| 02.12.2026 | 11,11 € |
+
+| Lieferant | Betrag |
+|---|---:|
+| Tannholz | 166,60 € |
+| Pixelwerk | 71,39 € | zu viel |
+| Gasthaus | 86,40 € |"""
+
+
 def denke(zweck, d):
     """Liefert Status und Antwort. Bosheiten gehören dazu."""
     if zweck == "vorschlaege":
@@ -214,6 +263,12 @@ def denke(zweck, d):
         return 429, {"error": {"code": "rate_limit_exceeded", "message": "geheim-aus-der-antwort"}}
     if "Hallo" in f:
         return 200, {**a, "antwort": "Hallo, womit fangen wir an?"}
+    if "Formatiert" in f:
+        return 200, {**a, "antwort": FORMATIERT}
+    if "Verschachtelt" in f:
+        return 200, {**a, "antwort": VERSCHACHTELT}
+    if "Gegenbeispiele" in f:
+        return 200, {**a, "antwort": GEGENBEISPIELE}
     if "Unsinn" in f:
         return 200, "Das ist kein JSON"
     if "festschreiben" in f:

@@ -361,9 +361,19 @@ fn neuer_zugang(a: Anbieter, t: &dyn Tresor, alt: &Zugang, absage: String) -> Re
     t.erneuern(a, alt)?.ok_or(absage)
 }
 
-/// Text zum Anzeigen: Absätze bleiben, unsichtbare Zeichen fallen weg
+/// Text zum Anzeigen: Absätze und die Einrückung am Zeilenanfang bleiben, unsichtbare Zeichen fallen weg
 fn lesbar(s: &str) -> String {
-    s.lines().map(|z| vorschlag::plain(z, 2000)).collect::<Vec<_>>().join("\n").chars().take(8000).collect::<String>().trim().to_string()
+    let zeile = |z: &str| {
+        // Alles vor dem ersten Zeichen, das `plain` stehen lässt
+        let davor = z.chars().take_while(|c| vorschlag::plain(c.encode_utf8(&mut [0; 4]), 1).is_empty());
+        let breite = davor.map(|c| if c == '\t' { 4 } else { usize::from(c.is_whitespace() && !c.is_control()) }).sum::<usize>().min(12);
+        match vorschlag::plain(z, 2000 - breite) {
+            t if t.is_empty() => t,
+            t => " ".repeat(breite) + &t,
+        }
+    };
+    let text: String = s.lines().map(zeile).collect::<Vec<_>>().join("\n").trim_start_matches('\n').chars().take(8000).collect();
+    text.trim_end().to_string()
 }
 
 /// Nur gefüllte Angaben zählen. Leeres steht im Schema, weil dort jedes Feld Pflicht ist.
@@ -541,5 +551,32 @@ impl App {
             verlauf.push(eintrag);
         }
         Ok(json!({ "neu": verlauf[ab..], "fehler": format!("{} hat {MAX_SCHRITTE}-mal nachgesehen und noch keine Antwort gegeben. Frag genauer oder teile die Aufgabe auf.", a.name()) }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lesbar_behaelt_die_einrueckung() {
+        for (roh, soll) in [
+            ("1. A\n  - b\n    - c  d \n", "1. A\n  - b\n    - c d"),
+            // Ein Tabulator zählt vier, mehr als zwölf Leerzeichen gibt es nicht
+            ("- a\n\t- b\n \t- c", "- a\n    - b\n     - c"),
+            ("a\n            b\n             c\n\t\t\t\t\td", "a\n            b\n            c\n            d"),
+            // Unsichtbares fällt davor, mittendrin und dahinter weg und zählt nicht mit
+            ("a\n\u{200B}  - b\n  \u{202E}  - c\n  \u{FEFF}- d\n \u{7} - e", "a\n  - b\n    - c\n  - d\n  - e"),
+            // Der erste Punkt darf nicht weiter links stehen als seine Nachbarn
+            ("\n \n  - a\n  - b\n\n   \n", "  - a\n  - b"),
+            ("a\r\n  b\u{0}c\r\n", "a\n  b c"),
+            (" \t\u{200B}\n", ""),
+        ] {
+            assert_eq!(lesbar(roh), soll, "{roh:?}");
+        }
+        // Die Grenzen gelten samt Einrückung
+        let lang = lesbar(&format!("a\n\t{}", "x".repeat(3000)));
+        assert_eq!(lang.lines().nth(1).map(|z| (z.len(), z.starts_with("    x"))), Some((2000, true)));
+        assert_eq!(lesbar(&"    - ab\n".repeat(2000)).len(), 8000);
     }
 }
