@@ -271,7 +271,9 @@ fn to_rows(lines: &[TextLine]) -> Vec<Row<'_>> {
 
 /// Auf Fotos ist der Prozentsatz oft unleserlich. Passen die Beträge der Steuerzeile auf den Cent zu genau einem Satz, steht er trotzdem fest.
 fn rate_from_amounts(land: Land, tag: &str, row: &str, vals: &[Cents], total: Cents) -> Option<Satz> {
-    if row.contains('%') || !["mwst", "mehrwertsteuer", "umsatzsteuer"].iter().any(|w| row.contains(w)) {
+    // „USt“ nur als eigenes Wort, „USt-IdNr.“ ist keine Steuerzeile
+    let ust = row.split_whitespace().any(|w| w.trim_matches(['.', ':', ',']) == "ust");
+    if row.contains('%') || !ust && !["mwst", "mehrwertsteuer", "umsatzsteuer"].iter().any(|w| row.contains(w)) {
         return None;
     }
     let fits = |rate: Satz| {
@@ -755,6 +757,18 @@ mod tests {
         // Passt kein Satz genau, bleibt die Frage offen
         assert_eq!(bon("MwSt  Netto 9,02  1,50", "").get("tax_rate"), "0");
         assert_eq!(bon("Pfand 9,02  1,71", "").get("tax_rate"), "0");
+    }
+
+    #[test]
+    fn unleserlicher_steuersatz_in_oesterreich() {
+        // Dort steht „USt“ auf dem Bon, und Windows lässt den Prozentsatz weg
+        let at = Context { land: Land::At, own_name: "Studio Beispiel".into(), ..Default::default() };
+        let bon = |a: &str, b: &str| extract(&page(&[(0.1, 0.5, "SUMME EUR 37,26"), (0.1, 0.6, a), (0.1, 0.62, b)]), &at);
+        let x = bon("A  USt  Netto 8,94  1,79", "B  USt  Netto 24,12  2,41");
+        assert_eq!((x.get("tax_rate"), x.get("tax_amount")), ("20+10", "420"));
+        // Die Nummer ist keine Steuerzeile, und ein unpassender Betrag bleibt offen
+        assert_eq!(bon("USt-IdNr. 8,94  1,79", "").get("tax_rate"), "0");
+        assert_eq!(bon("A  USt  Netto 8,94  1,50", "").get("tax_rate"), "0");
     }
 
     #[test]

@@ -39,13 +39,13 @@ jobs:
       - run: npm --prefix ui run build
       - run: cargo test --workspace --no-run
       - name: Texterkennung auf englischem Windows
-        run: cargo run -p bp-recognition --example lesen -- demo-assets/kassenbon.jpg demo-assets/bewirtung.jpg
+        run: cargo run -p bp-recognition --example lesen -- demo-assets/kassenbon.jpg demo-assets/bewirtung.jpg demo-assets/kassenbon-at.jpg demo-assets/bewirtung-at.jpg demo-assets/kassenbon-ch.jpg demo-assets/bewirtung-ch.jpg
       # Deutsches Windows bringt sie mit, der englische Prüfrechner lädt sie nach. Das dauert rund eine Viertelstunde.
       - name: Deutsche Texterkennung einrichten
         shell: cmd
         run: dism -Online -Add-Capability -CapabilityName:Language.OCR~~~de-DE~0.0.1.0 -NoRestart
       - name: Texterkennung auf deutschem Windows
-        run: cargo run -p bp-recognition --example lesen -- demo-assets/kassenbon.jpg demo-assets/bewirtung.jpg
+        run: cargo run -p bp-recognition --example lesen -- demo-assets/kassenbon.jpg demo-assets/bewirtung.jpg demo-assets/kassenbon-at.jpg demo-assets/bewirtung-at.jpg demo-assets/kassenbon-ch.jpg demo-assets/bewirtung-ch.jpg
       - name: Automatische Tests
         run: cargo test --workspace --no-fail-fast
       - name: Anmeldeinformationsverwaltung mit erfundenem Eintrag
