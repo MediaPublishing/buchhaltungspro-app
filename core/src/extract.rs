@@ -1,5 +1,5 @@
 //! Felder aus erkannten Textzeilen lesen. Jedes Feld merkt sich Fundstelle, Sicherheit und Begründung.
-use crate::{db::{self, norm, Res}, money::{self, Cents}};
+use crate::{db::{self, norm, Res}, herkunft::{self, kern}, land::{uid, Land}, money::{self, Cents, Satz}};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, sync::LazyLock};
@@ -30,11 +30,17 @@ pub struct Analysis {
     pub method: String,
     /// Warum Seiten nicht gelesen wurden, auf Deutsch. Leer heißt: alles gelesen. Die Seitenbilder sind trotzdem da.
     pub unread: String,
+    /// Inhalt der QR-Codes auf dem Beleg, nur für Firmen, deren Land die QR-Rechnung kennt
+    pub codes: Vec<String>,
 }
 
 /// Texterkennung ist austauschbar: Bordmittel von Mac oder Windows, andere Systeme später.
 pub trait Recognizer: Send + Sync {
     fn analyze(&self, bytes: &[u8], mime: &str) -> Res<Analysis>;
+    /// Text aller QR-Codes. Findet sich keiner oder scheitert das Lesen, bleibt die Liste leer und der Beleg kommt trotzdem an.
+    fn codes(&self, _bytes: &[u8], _mime: &str) -> Vec<String> {
+        vec![]
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -57,7 +63,7 @@ pub struct Field {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct TaxPart {
-    pub rate: i64,
+    pub rate: Satz,
     pub gross: Cents,
     pub tax: Cents,
 }
@@ -72,6 +78,8 @@ pub struct KnownContact {
 
 #[derive(Debug, Default)]
 pub struct Context {
+    /// Buchungsland der Firma, die den Beleg bekommt
+    pub land: Land,
     pub own_name: String,
     pub own_vat: String,
     pub own_ibans: Vec<String>,
@@ -92,6 +100,11 @@ pub struct Extracted {
     pub exempt: bool,
     pub paid_cash: bool,
     pub text: String,
+    /// Land, dessen Steuer der Beleg ausweist, sonst das Land des Lieferanten. „?“ heißt unklar, leer heißt ohne Angabe.
+    pub herkunft: String,
+    /// Fremde Währung und der Betrag darin. Der Betrag in der eigenen Währung bleibt dann leer.
+    pub waehrung: String,
+    pub original: Cents,
 }
 
 impl Extracted {
@@ -108,7 +121,7 @@ macro_rules! re {
         static $name: LazyLock<Regex> = LazyLock::new(|| Regex::new($pat).unwrap());
     };
 }
-re!(AMOUNT, r"-?\d{1,3}(?:[. ]\d{3})+,\d{2}|-?\d+,\d{2}|-?\d{1,3}(?:,\d{3})+\.\d{2}|-?\d+\.\d{2}");
+re!(AMOUNT, r"(?:CHF|Fr\.)\s?\d{1,3}(?:[ \u{a0}\u{202f}]\d{3})+\.\d{2}|(?:CHF|Fr\.)\s?\d{1,3}(?:['’´`]\d{3})*\.(?:–|—|--|-)|-?\d{1,3}(?:['’´`]\d{3})+\.\d{2}|-?\d{1,3}(?:[. ]\d{3})+,\d{2}|-?\d+,\d{2}|-?\d{1,3}(?:,\d{3})+\.\d{2}|-?\d+\.\d{2}");
 re!(DATE_DE, r"\b(\d{1,2})\.\s?(\d{1,2})\.\s?(\d{4}|\d{2})\b");
 re!(DATE_ISO, r"\b(20\d{2})-(\d{2})-(\d{2})\b");
 re!(DATE_WORD, r"(?i)\b(\d{1,2})\.?\s+(jan|feb|mär|maer|mar|apr|mai|may|jun|jul|aug|sep|okt|oct|nov|dez|dec)[a-zä]*\.?\s+(20\d{2})\b");
@@ -116,10 +129,17 @@ re!(NUMBER, r"(?i)(rechnungs?[-\s]?(?:nummer|nr\.?|no\.?)|rechnung\s+nr\.?|re[-\
 re!(NUMBER_LOOSE, r"(?i)\b(rechnung|invoice)\s+([A-Z]{0,4}[-/]?\d[A-Z0-9\-/._]{2,})");
 re!(VALUE_ONLY, r"(?i)^\s*([A-Z0-9][A-Z0-9\-/._]*\d[A-Z0-9\-/._]*)");
 re!(IBAN, r"\b([A-Z]{2}\d{2}(?:\s?[A-Z0-9]{4}){3,7}(?:\s?[A-Z0-9]{1,4})?)\b");
-re!(VATID, r"\b(DE\s?\d{3}\s?\d{3}\s?\d{3}|ATU\d{8}|IE\s?\d{7}[A-Z]{1,2}|FR\s?[A-Z0-9]{2}\s?\d{9}|NL\d{9}B\d{2}|LU\d{8}|EU\d{9}|ESB?\d{8,9}[A-Z]?|IT\d{11}|PL\d{10})\b");
+re!(VATID, r"\b(DE\s?\d{3}\s?\d{3}\s?\d{3}|ATU\s?\d{4}\s?\d{4}|CHE[-\s]?\d{3}[.\s]?\d{3}[.\s]?\d{3}|IE\s?\d{7}[A-Z]{1,2}|FR\s?[A-Z0-9]{2}\s?\d{9}|NL\d{9}B\d{2}|LU\d{8}|EU\d{9}|ESB?\d{8,9}[A-Z]?|IT\d{11}|PL\d{10})\b");
 re!(COMPANY, r"(?i)\b(gmbh|ag|e\.\s?k\.|ug|kg|ohg|gbr|ltd\.?|limited|inc\.?|s\.?a\.?r\.?l\.?|b\.?v\.?|se|eg|partg|mbb|llc|s\.?a\.?)(?:\s|$|,|\)|·)");
-re!(TAXROW, r"(?i)\b(19|7|16|5)(?:[,.]0{1,2})?\s?%");
-re!(DAYS, r"(?i)(?:innerhalb(?:\s+von)?|zahlungsziel:?|zahlbar\s+(?:in|binnen))\s+(\d{1,2})\s+tag");
+// Diese Zusätze stehen in Deutschland auch als Stockwerk oder Ortsteil auf Belegen und zählen deshalb nur in den Nachbarländern
+re!(COMPANY_ATCH, r"(?i)\b(og|e\.\s?u\.|gesmbh|ges\.\s?m\.\s?b\.\s?h\.?|sàrl|sagl)(?:\s|$|,|\)|·)");
+re!(PROZENT, r"\b(\d{1,2}(?:[,.]\d{1,2})?)\s?%");
+re!(DAYS, r"(?i)(?:innerhalb(?:\s+von)?|innert|zahlungsziel:?|zahlbar\s+(?:in|binnen|innert))\s+(\d{1,2})\s+tag");
+
+/// Steuersätze in einer Zeile. Was mehr als eine Nachkommastelle hat, ist kein Steuersatz.
+fn saetze_in(s: &str) -> Vec<Satz> {
+    PROZENT.captures_iter(s).filter_map(|c| Satz::lesen(&c[1])).collect()
+}
 
 pub fn dates_in(s: &str) -> Vec<(String, usize, usize)> {
     let mut out = vec![];
@@ -175,7 +195,8 @@ pub fn amounts_in(s: &str) -> Vec<(Cents, usize, usize)> {
 
 pub fn iban_ok(s: &str) -> bool {
     let s: String = s.chars().filter(|c| !c.is_whitespace()).collect();
-    if s.len() < 15 || s.len() > 34 || !s.chars().all(|c| c.is_ascii_alphanumeric()) || (s.starts_with("DE") && s.len() != 22) {
+    let length = [("DE", 22), ("AT", 20), ("CH", 21), ("LI", 21)].iter().find(|l| s.starts_with(l.0)).map(|l| l.1);
+    if s.len() < 15 || s.len() > 34 || !s.chars().all(|c| c.is_ascii_alphanumeric()) || length.is_some_and(|n| s.len() != n) {
         return false;
     }
     let mut r = 0u32;
@@ -249,25 +270,45 @@ fn to_rows(lines: &[TextLine]) -> Vec<Row<'_>> {
 }
 
 /// Auf Fotos ist der Prozentsatz oft unleserlich. Passen die Beträge der Steuerzeile auf den Cent zu genau einem Satz, steht er trotzdem fest.
-fn rate_from_amounts(row: &str, vals: &[Cents], total: Cents) -> Option<i64> {
+fn rate_from_amounts(land: Land, tag: &str, row: &str, vals: &[Cents], total: Cents) -> Option<Satz> {
     if row.contains('%') || !["mwst", "mehrwertsteuer", "umsatzsteuer"].iter().any(|w| row.contains(w)) {
         return None;
     }
-    let fits = |rate: i64| {
+    let fits = |rate: Satz| {
         vals.iter().any(|&t| t >= 50 && (money::tax_from_gross(total, rate) == t || vals.iter().any(|&o| o > t && (money::tax_from_net(o, rate) == t || money::tax_from_gross(o, rate) == t))))
     };
-    match (fits(19), fits(7)) {
-        (true, false) => Some(19),
-        (false, true) => Some(7),
+    let mut hits = land.regeln().saetze.iter().map(|z| Satz::zehntel(*z)).filter(|r| land.kennt_satz(*r, tag) && fits(*r));
+    match (hits.next(), hits.next()) {
+        (Some(r), None) => Some(r),
         _ => None,
     }
+}
+
+/// Ein Satz, den das eigene Land nicht kennt, zählt nur, wenn Netto oder Brutto und Steuer in der Zeile oder zum Gesamtbetrag genau passen.
+fn fremder_teil(rate: Satz, vals: &[Cents], total: Cents) -> Option<TaxPart> {
+    for &t in vals.iter().filter(|t| **t >= 10) {
+        for &o in vals.iter().filter(|o| **o > t) {
+            if (money::tax_from_net(o, rate) - t).abs() <= 1 {
+                return Some(TaxPart { rate, gross: o + t, tax: t });
+            }
+            if (money::tax_from_gross(o, rate) - t).abs() <= 1 {
+                return Some(TaxPart { rate, gross: o, tax: t });
+            }
+        }
+        if (money::tax_from_gross(total, rate) - t).abs() <= 1 {
+            return Some(TaxPart { rate, gross: total, tax: t });
+        }
+    }
+    None
 }
 
 pub fn extract(lines: &[TextLine], ctx: &Context) -> Extracted {
     let rows = to_rows(lines);
     let mut out = Extracted { text: rows.iter().map(|r| r.text.clone()).collect::<Vec<_>>().join("\n"), ..Default::default() };
     let low = out.text.to_lowercase();
-    let set = |out: &mut Extracted, k: &str, value: String, confidence: u8, hint: &str, bbox: Option<Bbox>| {
+    let (land, regeln) = (ctx.land, ctx.land.regeln());
+    let nachbar = !land.kann("datev");
+    let set =|out: &mut Extracted, k: &str, value: String, confidence: u8, hint: &str, bbox: Option<Bbox>| {
         out.fields.insert(k.into(), Field { value, confidence, hint: hint.into(), bbox });
     };
 
@@ -287,8 +328,12 @@ pub fn extract(lines: &[TextLine], ctx: &Context) -> Extracted {
         }
         for m in VATID.find_iter(&r.text) {
             let v: String = m.as_str().chars().filter(|c| !c.is_whitespace()).collect();
-            if !out.fields.contains_key("vat_id") && v != ctx.own_vat.replace(' ', "") {
-                set(&mut out, "vat_id", v, 92, "USt-IdNr. auf dem Beleg", r.bbox(m.start(), m.end()));
+            if !out.fields.contains_key("vat_id") && kern(&v) != kern(&ctx.own_vat) {
+                let (v, conf, hint) = match uid::ordnen(&v) {
+                    Ok(v) => (v, 92, format!("{} auf dem Beleg", regeln.worte.uid)),
+                    Err(_) => (v, 40, "Die Prüfziffer dieser Nummer passt nicht, bitte prüfen".into()),
+                };
+                set(&mut out, "vat_id", v, conf, &hint, r.bbox(m.start(), m.end()));
             }
         }
     }
@@ -314,8 +359,8 @@ pub fn extract(lines: &[TextLine], ctx: &Context) -> Extracted {
     };
     let mut partner: Option<(String, u8, String, Option<Bbox>, Option<i64>)> = None;
     for c in &ctx.contacts {
-        if !c.vat_id.is_empty() && c.vat_id.replace(' ', "") == out.get("vat_id") {
-            partner = Some((c.name.clone(), 99, "Über die USt-IdNr. wiedererkannt".into(), find_name(&c.name).or(out.fields["vat_id"].bbox.clone()), Some(c.id)));
+        if !c.vat_id.is_empty() && kern(&c.vat_id) == kern(out.get("vat_id")) {
+            partner = Some((c.name.clone(), 99, format!("Über die {} wiedererkannt", regeln.worte.uid), find_name(&c.name).or(out.fields["vat_id"].bbox.clone()), Some(c.id)));
         } else if partner.is_none() && !c.iban.is_empty() && c.iban.replace(' ', "") == out.get("iban") {
             partner = Some((c.name.clone(), 98, "Über die IBAN wiedererkannt".into(), find_name(&c.name).or(out.fields["iban"].bbox.clone()), Some(c.id)));
         }
@@ -335,7 +380,7 @@ pub fn extract(lines: &[TextLine], ctx: &Context) -> Extracted {
             if piece.chars().filter(|c| c.is_alphabetic()).count() < 4 || is_own(piece) || piece.len() > 60 {
                 continue;
             }
-            if COMPANY.is_match(&format!("{piece} ")) {
+            if COMPANY.is_match(&format!("{piece} ")) || nachbar && COMPANY_ATCH.is_match(&format!("{piece} ")) {
                 raw = Some((piece.into(), 86, "Firmenname mit Rechtsform im Briefkopf".into(), r.bbox(*s, *s + piece.len())));
                 break;
             }
@@ -458,18 +503,31 @@ pub fn extract(lines: &[TextLine], ctx: &Context) -> Extracted {
         ("gesamtsumme", 94), ("summe brutto", 94), ("gesamt brutto", 94), ("amount due", 94), ("grand total", 93), ("summe eur", 92),
         ("total", 86), ("summe", 84), ("gesamt", 84), ("betrag", 70),
     ];
+    let eigen = |r: Satz| herkunft::eigene_saetze(land).any(|x| x == r);
     let mut gross: Option<(Cents, u8, String, Option<Bbox>)> = None;
-    for r in &rows {
-        let l = r.text.to_lowercase();
-        if l.contains("netto") || l.contains("zwischensumme") || l.contains("subtotal") || l.contains("mwst-betrag") || l.contains("summe positionen") || l.contains("positionssumme") || l.contains("warenwert") {
-            continue;
-        }
-        let Some((label, conf)) = LABELS.iter().find(|(w, _)| l.contains(w)) else { continue };
-        let is_tax_row = TAXROW.is_match(&l) && !l.contains("inkl") && !l.contains("brutto");
-        if let (Some((v, s, e)), false) = (amounts_in(&r.text).last().copied(), is_tax_row) {
-            if gross.as_ref().is_none_or(|g| g.1 <= *conf) {
-                gross = Some((v, *conf, format!("Neben „{}“ gefunden", label), r.bbox(s, e)));
+    let mut summe = String::new();
+    // Steht derselbe Betrag in zwei Währungen da, zählt zuerst die eigene
+    for andere in [false, true] {
+        for r in &rows {
+            let l = r.text.to_lowercase();
+            if l.contains("netto") || l.contains("zwischensumme") || l.contains("subtotal") || l.contains("mwst-betrag") || l.contains("summe positionen") || l.contains("positionssumme") || l.contains("warenwert") || regeln.summen_netto.iter().any(|w| l.contains(w)) {
+                continue;
             }
+            let w = herkunft::waehrungen(&r.text);
+            if (!w.is_empty() && !w.contains(regeln.waehrung)) != andere {
+                continue;
+            }
+            let Some((label, conf)) = regeln.summen.iter().chain(LABELS).find(|(w, _)| l.contains(w)) else { continue };
+            let is_tax_row = saetze_in(&l).into_iter().any(eigen) && !l.contains("inkl") && !l.contains("brutto");
+            if let (Some((v, s, e)), false) = (amounts_in(&r.text).last().copied(), is_tax_row) {
+                if gross.as_ref().is_none_or(|g| g.1 <= *conf) {
+                    gross = Some((v, *conf, format!("Neben „{}“ gefunden", label), r.bbox(s, e)));
+                    summe = r.text.clone();
+                }
+            }
+        }
+        if gross.is_some() {
+            break;
         }
     }
     if gross.is_none() {
@@ -477,26 +535,46 @@ pub fn extract(lines: &[TextLine], ctx: &Context) -> Extracted {
             .map(|(r, a)| (a.0, 55, "Höchster Betrag auf dem Beleg, bitte prüfen".into(), r.bbox(a.1, a.2)));
     }
     let g = gross.as_ref().map(|g| g.0).unwrap_or(0);
+    out.waehrung = herkunft::fremde_waehrung(land, &summe, &out.text);
     if let Some((v, c, h, b)) = gross {
-        set(&mut out, "gross", v.to_string(), c, &h, b);
+        if out.waehrung.is_empty() {
+            set(&mut out, "gross", v.to_string(), c, &h, b);
+        } else {
+            // Ein fremder Betrag steht nie still als eigener im Beleg
+            out.original = v;
+            let fremd = if out.waehrung == "?" { "eine andere Währung".to_string() } else { out.waehrung.clone() };
+            set(&mut out, "gross", String::new(), 30, &format!("Der Beleg lautet auf {fremd}. Trage den Betrag in {} ein", regeln.waehrung), b);
+        }
     }
 
     // Steuer
-    if ["reverse charge", "reverse-charge", "steuerschuldnerschaft des leistungsempfängers", "§ 13b", "§13b"].iter().any(|w| low.contains(w)) {
-        let v = out.get("vat_id");
-        let eu = !v.is_empty() && !v.starts_with("DE") || ["ireland", "irland", "france", "niederlande", "österreich", "luxemb"].iter().any(|w| low.contains(w));
+    if ["reverse charge", "reverse-charge", "steuerschuldnerschaft des leistungsempfängers", "übergang der steuerschuld", "§ 13b", "§13b", "bezugsteuer"].iter().any(|w| low.contains(w)) {
+        let v = herkunft::vat_land(out.get("vat_id"));
+        // Das eigene Land steht schon in der Anschrift des Empfängers
+        let eu = !v.is_empty() && v != land.id() && v != "CH" || [("IE", "ireland"), ("IE", "irland"), ("FR", "france"), ("NL", "niederlande"), ("AT", "österreich"), ("LU", "luxemb"), ("DE", "deutschland")].iter().any(|(l, w)| *l != land.id() && low.contains(w));
         out.reverse_charge = if eu { "eu".into() } else { "drittland".into() };
     }
     let all_amounts: Vec<Cents> = rows.iter().flat_map(|r| amounts_in(&r.text)).map(|a| a.0).collect();
     let mut tax_box = None;
     let mut tax_hint = String::new();
     let mut doubt = false;
+    let tag = [out.get("service_date"), out.get("doc_date")].into_iter().find(|d| !d.is_empty()).unwrap_or("").to_string();
     if out.reverse_charge.is_empty() {
         for r in &rows {
             let l = r.text.to_lowercase();
             let am = amounts_in(&r.text);
             let vals: Vec<Cents> = am.iter().map(|a| a.0).collect();
-            let Some(rate) = TAXROW.captures(&l).and_then(|c| c[1].parse::<i64>().ok()).or_else(|| rate_from_amounts(&l, &vals, g)) else { continue };
+            let printed = saetze_in(&l);
+            let Some(rate) = printed.iter().copied().find(|r| eigen(*r)).or_else(|| rate_from_amounts(land, &tag, &l, &vals, g)) else {
+                let known = ["mwst", "ust", "umsatzsteuer", "mehrwertsteuer", "vat", "tva"].iter().any(|w| l.contains(w));
+                let part = printed.iter().find(|r| known && **r != Satz::NULL).and_then(|r| fremder_teil(*r, &vals, g));
+                if let Some(p) = part.filter(|p| out.taxes.iter().all(|t| t.rate != p.rate)) {
+                    let (s, e) = am.iter().find(|a| a.0 == p.tax).map(|a| (a.1, a.2)).unwrap_or((0, r.text.len()));
+                    tax_box = tax_box.or(r.bbox(s, e));
+                    out.taxes.push(p);
+                }
+                continue;
+            };
             if !["mwst", "ust", "umsatzsteuer", "mehrwertsteuer", "steuer", "vat", "a ", "b ", "a=", "b="].iter().any(|w| l.contains(w)) || out.taxes.iter().any(|t| t.rate == rate) {
                 continue;
             }
@@ -519,7 +597,7 @@ pub fn extract(lines: &[TextLine], ctx: &Context) -> Extracted {
                 if let Some(&t) = vals.last() {
                     let whole = (money::tax_from_gross(g, rate) - t).abs() <= 2;
                     let net = all_amounts.iter().copied().find(|&n| n > t && (money::tax_from_net(n, rate) - t).abs() <= 1);
-                    let gross = if whole { g } else { net.map(|n| n + t).unwrap_or_else(|| t + money::div_round(t as i128 * 100, rate as i128)) };
+                    let gross = if whole { g } else { net.map(|n| n + t).unwrap_or_else(|| t + money::div_round(t as i128 * 1000, rate.in_zehnteln() as i128)) };
                     if t != g || whole {
                         part = Some(TaxPart { rate, gross, tax: t });
                     }
@@ -539,7 +617,7 @@ pub fn extract(lines: &[TextLine], ctx: &Context) -> Extracted {
         if out.taxes.len() == 1 && (covered - g).abs() <= 2 {
             out.taxes[0].gross = g;
         } else if !out.taxes.is_empty() && covered < g && g - covered > 2 {
-            out.taxes.push(TaxPart { rate: 0, gross: g - covered, tax: 0 });
+            out.taxes.push(TaxPart { rate: Satz::NULL, gross: g - covered, tax: 0 });
         } else if out.taxes.len() > 1 && covered != g && (covered - g).abs() <= 2 {
             out.taxes[0].gross += g - covered;
         } else if covered > g + 2 && g > 0 {
@@ -555,22 +633,29 @@ pub fn extract(lines: &[TextLine], ctx: &Context) -> Extracted {
     if out.taxes.is_empty() && g != 0 {
         out.exempt = ["kleinunternehmer", "§ 19", "§19", "steuerfrei", "versicherungsteuer", "versicherungssteuer", "umsatzsteuerfrei"].iter().any(|w| low.contains(w));
         tax_hint = if !out.reverse_charge.is_empty() {
-            "Hinweis auf Steuerschuldnerschaft des Empfängers (§ 13b)".into()
+            format!("Hinweis auf Steuerschuldnerschaft des Empfängers ({})", regeln.worte.empfaengersteuer.trim_end_matches(" UStG"))
         } else if out.exempt {
             "Beleg weist auf Steuerfreiheit hin".into()
         } else {
             "Kein Steuerausweis gefunden, bitte prüfen".into()
         };
-        out.taxes.push(TaxPart { rate: 0, gross: g, tax: 0 });
+        out.taxes.push(TaxPart { rate: Satz::NULL, gross: g, tax: 0 });
     }
     if !out.taxes.is_empty() {
-        let mut rates: Vec<i64> = out.taxes.iter().map(|t| t.rate).collect();
+        let mut rates: Vec<Satz> = out.taxes.iter().map(|t| t.rate).collect();
         rates.sort_by(|a, b| b.cmp(a));
-        let conf = if out.taxes.iter().any(|t| t.rate > 0) || out.exempt || !out.reverse_charge.is_empty() { 93 } else { 45 };
-        let label = rates.iter().map(|r| r.to_string()).collect::<Vec<_>>().join("+");
+        let conf = if out.taxes.iter().any(|t| t.rate > Satz::NULL) || out.exempt || !out.reverse_charge.is_empty() { 93 } else { 45 };
+        let label = rates.iter().map(|r| r.text()).collect::<Vec<_>>().join("+");
         set(&mut out, "tax_rate", label, conf, &tax_hint, tax_box.clone());
         let tax: Cents = out.taxes.iter().map(|t| t.tax).sum();
+        // Steuer in fremder Währung steht nur im Original, nicht im Feld für die eigene
+        let tax = if out.waehrung.is_empty() { tax } else { 0 };
         set(&mut out, "tax_amount", tax.to_string(), conf, &tax_hint, tax_box);
+    }
+    if !out.outgoing {
+        let rates: Vec<Satz> = out.taxes.iter().map(|t| t.rate).collect();
+        let (nummer, iban) = (herkunft::vat_land(out.get("vat_id")), out.get("iban").to_string());
+        out.herkunft = herkunft::bestimmen(land, &rates, &herkunft::Spuren { nummer: &nummer, iban: &iban, waehrung: &out.waehrung, text: &low });
     }
 
     if doubt {
@@ -595,8 +680,9 @@ pub fn extract(lines: &[TextLine], ctx: &Context) -> Extracted {
         for t in &mut out.taxes {
             (t.gross, t.tax) = (-t.gross, -t.tax);
         }
+        out.original = -out.original;
         for k in ["gross", "tax_amount"] {
-            if let Some(f) = out.fields.get_mut(k) {
+            if let Some(f) = out.fields.get_mut(k).filter(|f| !f.value.is_empty()) {
                 f.value = (-f.value.parse::<Cents>().unwrap_or(0)).to_string();
                 f.confidence = f.confidence.min(70);
                 f.hint = "Der Beleg ist eine Gutschrift, deshalb steht der Betrag mit Minus. Bitte prüfen".into();
@@ -606,8 +692,8 @@ pub fn extract(lines: &[TextLine], ctx: &Context) -> Extracted {
 
     out.paid_cash = rows.iter().any(|r| {
         let l = r.text.to_lowercase();
-        !amounts_in(&l).is_empty() && (l.starts_with("bar") || l.contains("gegeben bar") || l.contains("bar eur") || l.contains("rückgeld"))
-    }) && !["girocard", "kartenzahlung", "ec-karte", "visa", "mastercard"].iter().any(|w| low.contains(w));
+        !amounts_in(&l).is_empty() && (l.starts_with("bar") || l.contains("gegeben bar") || l.contains("bar eur") || l.contains("bar chf") || l.contains("kassa bar") || l.contains("rückgeld"))
+    }) && !["girocard", "kartenzahlung", "ec-karte", "visa", "mastercard", "bankomat", "twint"].iter().any(|w| low.contains(w));
     out
 }
 
@@ -639,7 +725,7 @@ mod tests {
         assert_eq!(x.get("doc_date"), "2026-11-03");
         assert_eq!(x.get("due_date"), "2026-11-17");
         assert_eq!(x.gross(), 119000);
-        assert_eq!(x.taxes, vec![TaxPart { rate: 19, gross: 119000, tax: 19000 }]);
+        assert_eq!(x.taxes, vec![TaxPart { rate: 19.into(), gross: 119000, tax: 19000 }]);
         let b = x.fields["number"].bbox.as_ref().unwrap();
         assert!((b.x - 0.8).abs() < 0.01);
     }

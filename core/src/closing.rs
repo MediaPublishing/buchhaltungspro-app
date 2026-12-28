@@ -1,7 +1,7 @@
 //! Monatsabschluss: prüft einen Monat Punkt für Punkt und sagt, was noch fehlt.
 use crate::{
     cash, db::{self, de, int, rows, Company, Res},
-    money, reports,
+    reports,
 };
 use rusqlite::{params, Connection};
 use serde_json::{json, Value};
@@ -37,7 +37,7 @@ pub fn check(c: &Connection, co: &Company, month: &str) -> Res<Value> {
     if bare.is_empty() { add("ohne_beleg", "ok", "Zu jeder Vorsteuer gibt es einen Beleg".into(), String::new(), "bank") } else { add("ohne_beleg", "offen", format!("{} {} mit Vorsteuer, aber ohne Beleg", bare.len(), if bare.len() == 1 { "Zahlung" } else { "Zahlungen" }), reports::enumerate(&bare.iter().filter_map(|r| r["text"].as_str().map(String::from)).collect::<Vec<_>>()), "bank") }
 
     let transit = int(c, "SELECT SUM(l.debit-l.credit) FROM lines l JOIN entries e ON e.id=l.entry_id WHERE e.company_id=? AND l.account=? AND e.date<=?", params![co.id, co.acc("transit"), to])?;
-    if transit != 0 { add("transit", "offen", format!("Auf dem Geldtransit stehen noch {} €", money::fmt(transit)), "Eine Umbuchung zwischen Konten oder Kasse hat noch keine Gegenbuchung.".into(), "buchungen") }
+    if transit != 0 { add("transit", "offen", format!("Auf dem Geldtransit stehen noch {}", co.geld(transit)), "Eine Umbuchung zwischen Konten oder Kasse hat noch keine Gegenbuchung.".into(), "buchungen") }
 
     if n("SELECT COUNT(*) FROM lines l JOIN entries e ON e.id=l.entry_id WHERE e.company_id=?1 AND e.date BETWEEN ?2 AND ?3 AND l.account=(SELECT no FROM accounts WHERE company_id=?1 AND key='kasse')")? > 0 {
         let counted = cash::last_count(c, co)?;
@@ -46,18 +46,19 @@ pub fn check(c: &Connection, co: &Company, month: &str) -> Res<Value> {
         } else if counted >= from {
             add("kasse", "ok", format!("Kasse gezählt am {}", de(&counted)), String::new(), "kasse");
         } else {
-            add("kasse", "offen", "Kasse zählen".into(), "Vergleiche den Bestand mit dem Kassenbuch und halte das Ergebnis fest.".into(), "kasse");
+            add("kasse", "offen", "Kasse zählen".into(), format!("Vergleiche den Bestand mit dem {} und halte das Ergebnis fest.", co.regeln().worte.kassenbuch), "kasse");
         }
     }
 
-    let (vf, vt) = crate::planning::vat_period(&db::text(c, "SELECT vat_period FROM companies WHERE id=?", params![co.id])?, &to);
-    let v = reports::ustva(c, co, &vf, &vt)?;
+    let (vf, vt) = crate::planning::vat_period(&co.vat_period, &to);
+    let (r, worte) = (co.regeln(), &co.regeln().worte);
+    let v = reports::steuer(c, co, &vf, &vt)?;
     if v.meta["needed"] == true && vt == to {
         let due = v.meta["due"].as_i64().unwrap_or(0);
-        add("ustva", "info", format!("Umsatzsteuer {} bis {}: {} € {}", de(&vf), de(&vt), money::fmt(due.abs()), if due >= 0 { "Zahlung" } else { "Erstattung" }), format!("Übertrage die Werte bis {} in ELSTER oder gib sie deiner Steuerberatung.", de(v.meta["deadline"].as_str().unwrap_or(""))), "ustva");
+        add("ustva", "info", format!("{} {} bis {}: {} {}", worte.steuer, de(&vf), de(&vt), co.geld(due.abs()), if due >= 0 { "Zahlung" } else { "Erstattung" }), format!("Übertrage die Werte bis {} {} oder gib sie {}.", de(v.meta["deadline"].as_str().unwrap_or("")), worte.wohin, worte.mit_berater), r.steuerbericht);
     }
-    let zm = reports::zm(c, co, &vf, &vt)?;
-    if vt == to && zm.meta["count"].as_i64().unwrap_or(0) > 0 {
+    let zm = co.land.bericht("zm").map(|b| (b.bauen)(c, co, &vf, &vt)).transpose()?;
+    if let Some(zm) = zm.filter(|zm| vt == to && zm.meta["count"].as_i64().unwrap_or(0) > 0) {
         add("zm", "info", "Zusammenfassende Meldung abgeben".into(), format!("Du hattest Umsätze mit Unternehmen in der EU. Übliche Frist: {}.", de(zm.meta["deadline"].as_str().unwrap_or(""))), "zm");
     }
     if month.ends_with("-12") {

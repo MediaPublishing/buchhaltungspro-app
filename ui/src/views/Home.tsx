@@ -1,6 +1,6 @@
 import { ArrowRight, Check, Circle, Inbox, ListChecks, Lock, Sparkles } from 'lucide-react'
 import { useEffect, useState } from 'react'
-import { useApp, useLoad, vatStatus } from '../app'
+import { banking, useApp, useLoad, vatStatus } from '../app'
 import { date, dateTime, eur, eur0, MONTHS, periodRange, plural } from '../fmt'
 import type { Json } from '../host'
 import { Button, Loading, monthShort, Page, PeriodPicker, Tag } from '../ui'
@@ -15,7 +15,8 @@ function Chart({ months, current, onPick }: { months: Json[]; current: string; o
   const pow = 10 ** Math.floor(Math.log10(max / 3))
   const step = steps.map((s) => s * pow).find((s) => max / s <= 4) ?? max
   const top = Math.ceil(max / step) * step
-  const W = 720, H = 210, L = 64, B = 26, T = 12
+  // „CHF 10’000“ braucht links mehr Platz als „10.000 €“
+  const W = 720, H = 210, L = Math.max(64, 12 + eur0(top).length * 6.4), B = 26, T = 12
   const y = (v: number) => T + (H - T - B) * (1 - Math.max(0, v) / top)
   const w = (W - L) / 12
   const shown = months.find((m) => m.month === (hover || current)) ?? months[0]
@@ -63,16 +64,17 @@ export interface FirstStep { title: string; how: string; ok: boolean; button: st
 
 /** Erste Schritte einer eigenen Firma, in der Reihenfolge, in der sie am leichtesten fallen */
 export function useSteps() {
-  const { go, openImport, company, counts, settings, vault } = useApp()
-  const s = counts.setup
+  const { go, openImport, company, land, counts, settings, vault } = useApp()
+  const s = counts.setup, { steuernummer, uid } = land.worte
+  const nummer = steuernummer ? `deine ${steuernummer} oder ${uid}` : vatStatus(company) === 'keine' ? '' : `deine ${uid}`
   if (company.is_demo || settings[`start_aus_${company.id}`]) return null
   const steps: FirstStep[] = [
     { title: 'Firma einrichten', how: '', ok: true, button: '' },
     { title: 'Ersten Beleg hochladen', how: 'Zieh eine Rechnung als PDF oder Foto irgendwo ins Fenster. Ich lese Lieferant, Datum, Betrag und Steuer aus.', ok: s.doc, button: '' },
     { title: 'Ersten Beleg buchen', how: 'Vergleiche den Vorschlag mit dem Beleg. Passt er, klickst du auf „Buchen“. Du kannst jede Buchung zurücknehmen.', ok: s.booked, button: 'Beleg ansehen', run: () => go('inbox') },
     { title: 'Bankkonto anlegen', how: 'Name und Kontostand genügen. Dann stimmt dein Saldo vom ersten Tag an.', ok: s.bank, button: 'Konto anlegen', run: () => go('bank') },
-    { title: 'Kontoauszug einlesen', how: 'Öffne im Online-Banking deine Umsätze und exportiere sie als CAMT.053 oder CSV. Die Datei ziehst du hier ins Fenster, ich ordne die Zahlungen deinen Belegen zu.', ok: s.tx, button: 'Datei auswählen', run: () => openImport() },
-    { title: 'Anschrift und Steuernummer ergänzen', how: 'Straße, PLZ, Ort und deine Steuernummer oder USt-IdNr. stehen auf jeder Rechnung, die du schreibst.', ok: s.address, button: 'Jetzt ergänzen', run: () => go('settings') },
+    { title: 'Kontoauszug einlesen', how: `Öffne im ${banking(land)} deine Umsätze und exportiere sie als CAMT.053 oder CSV. Die Datei ziehst du hier ins Fenster, ich ordne die Zahlungen deinen Belegen zu.`, ok: s.tx, button: 'Datei auswählen', run: () => openImport() },
+    { title: nummer ? `Anschrift und ${steuernummer || uid} ergänzen` : 'Anschrift ergänzen', how: `Straße, PLZ${nummer ? `, Ort und ${nummer}` : ' und Ort'} stehen auf jeder Rechnung, die du schreibst.`, ok: s.address, button: 'Jetzt ergänzen', run: () => go('settings') },
     { title: 'Sicherung einrichten', how: 'Buchhaltungspro legt eine verschlüsselte Kopie in deinen Cloud-Ordner oder auf ein Laufwerk. Dann ist auch nach einem Geräteschaden alles da.', ok: !!vault.active, button: 'Sicherung einrichten', run: () => go('settings', { tab: 'daten', vault: 'neu' }) },
   ]
   return { steps, next: steps.find((x) => !x.ok), done: steps.filter((x) => x.ok).length }
@@ -90,7 +92,8 @@ function Setup({ steps, next, done }: NonNullable<ReturnType<typeof useSteps>>) 
 }
 
 export function Home() {
-  const { period, setPeriod, go, company, counts } = useApp()
+  const { period, setPeriod, go, company, land, counts } = useApp()
+  const w = land.worte
   const guide = useSteps()
   useEffect(() => { if (period.mode !== 'month') setPeriod({ mode: 'month', year: period.year, idx: +periodRange(period).to.slice(5, 7) - 1 }) }, [period, setPeriod])
   const month = periodRange(period).to.slice(0, 7)
@@ -105,6 +108,7 @@ export function Home() {
   const label = MONTHS[+month.slice(5) - 1]
   return (
     <Page title="Übersicht" sub={company.name} actions={<PeriodPicker only={['month']} />}>
+      {d.hinweise.map((h: string) => <p key={h} className="notice">{h}</p>)}
       {!empty && guide?.next && <Setup {...guide} />}
       {!empty && <div className="today">
         <button type="button" onClick={() => go('inbox')}><Inbox size={20} /><span><b>{t.documents ? plural(t.documents, 'Beleg prüfen', 'Belege prüfen') : 'Belegeingang leer'}</b><small>{t.safe ? `${t.safe} davon sicher erkannt` : t.documents ? 'Bitte einzeln ansehen' : 'Alles gebucht'}</small></span><ArrowRight size={16} /></button>
@@ -115,8 +119,8 @@ export function Home() {
         {empty ? <Setup {...guide!} /> : <section className="card span"><h2>Einnahmen und Ausgaben {month.slice(0, 4)}</h2><Chart months={d.months} current={month} onPick={(m) => setPeriod({ mode: 'month', year: +m.slice(0, 4), idx: +m.slice(5) - 1 })} /></section>}
         <section className="card figures">
           <button type="button" onClick={() => go('bank')}><small>Auf der Bank</small><b className="num">{eur(cash)}</b><span>{d.banks.length ? plural(d.banks.length, 'Konto', 'Konten') : 'noch kein Konto'}</span></button>
-          <button type="button" onClick={() => go('reports', { id: 'euer', year: true })}><small>Gewinn {month.slice(0, 4)} bis Ende {label}</small><b className={`num ${d.cash_profit < 0 ? 'neg' : ''}`}>{eur(d.cash_profit)}</b><span>{/^(GmbH|UG)/.test(company.legal_form) ? 'nach Zahlungen, nicht der Bilanzgewinn' : 'nach Zahlungen (EÜR)'}</span></button>
-          {!d.vat.needed ? <button type="button" onClick={() => go('reports', { id: 'ustva' })}><small>Umsatzsteuer</small><b>keine</b><span>{vatStatus(company) === 'klein' ? 'Kleinunternehmer nach § 19 UStG' : 'steuerfrei nach § 4 UStG'}</span></button> : <button type="button" onClick={() => go('reports', { id: 'ustva' })}><small>{d.vat.due < 0 ? 'Umsatzsteuer, Erstattung' : 'Umsatzsteuer, Zahllast'}</small><b className="num">{eur(Math.abs(d.vat.due))}</b><span>fällig am {date(d.vat.deadline) || d.vat.deadline} <Tag>Vorschau</Tag></span></button>}
+          <button type="button" onClick={() => go('reports', { id: land.ergebnisbericht, year: true })}><small>Gewinn {month.slice(0, 4)} bis Ende {label}</small><b className={`num ${d.cash_profit < 0 ? 'neg' : ''}`}>{eur(d.cash_profit)}</b><span>{land.texte.gewinn[company.kapital ? 1 : 0]}</span></button>
+          {!d.vat.needed ? <button type="button" onClick={() => go('reports', { id: land.steuerbericht })}><small>{w.steuer}</small><b>keine</b><span>{land.texte.keine_steuer.find(([k]) => k === vatStatus(company))?.[1]}</span></button> : <button type="button" onClick={() => go('reports', { id: land.steuerbericht })}><small>{w.steuer}, {d.vat.due < 0 ? 'Erstattung' : 'Zahllast'}</small><b className="num">{eur(Math.abs(d.vat.due))}</b><span>fällig am {date(d.vat.deadline) || d.vat.deadline} <Tag>Vorschau</Tag></span></button>}
         </section>
         {!empty && <><section className="card"><h2>Offene Posten</h2>
           <OpenItems title="Kunden schulden dir" v={d.open.ausgang} onClick={() => go('reports', { id: 'op' })} />

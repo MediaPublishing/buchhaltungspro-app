@@ -8,7 +8,7 @@ chrono = { version = "0.4", default-features = false, features = ["clock", "std"
 
 [package]
 name = "buchhaltungspro"
-version = "0.4.1"
+version = "0.5.0"
 edition = "2021"
 license = "GPL-3.0-only"
 description = "Lokale Buchhaltung für kleine Unternehmen"
@@ -60,7 +60,7 @@ rusqlite = "0.37"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"
-objc2-foundation = { version = "0.3", features = ["NSDictionary", "NSData", "NSError", "NSString"] }
+objc2-foundation = { version = "0.3", features = ["NSDictionary", "NSData", "NSError", "NSLocale", "NSString"] }
 objc2-app-kit = { version = "0.3", features = ["NSImage", "NSBitmapImageRep", "NSImageRep", "NSGraphics", "NSRunningApplication", "NSWorkspace", "libc"] }
 objc2-web-kit = { version = "0.3", features = ["WKWebView", "WKSnapshotConfiguration", "block2", "objc2-app-kit"] }
 block2 = "0.6"
@@ -69,7 +69,7 @@ security-framework = "3"
 
 [target.'cfg(target_os = "windows")'.dependencies]
 webview2-com = "0.39"
-windows = { version = "0.62", features = ["Win32_Security_Credentials", "Win32_System_Com", "Win32_UI_Shell"] }
+windows = { version = "0.62", features = ["Win32_Globalization", "Win32_Security_Credentials", "Win32_System_Com", "Win32_UI_Shell"] }
 
 [profile.release]
 opt-level = 3

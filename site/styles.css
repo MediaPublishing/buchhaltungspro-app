@@ -71,6 +71,16 @@ h1 span { display: block; color: #c9b8f0; }
 .klebt .fenster > .lage { opacity: 0; transition: opacity .45s var(--schnell); } .klebt .lage + .lage { position: absolute; inset: 0; } .klebt .fenster > .lage.an { opacity: 1; }
 .bild { border-radius: 10px; overflow: hidden; box-shadow: 0 0 0 .5px var(--border-strong), var(--shadow-md); margin-top: 8px; }
 
+/* Länder */
+.laender { padding-block: clamp(40px, 6vw, 72px) clamp(64px, 9vw, 120px); display: grid; gap: 40px; }
+.la-kopf { display: grid; grid-template-columns: .8fr 1.2fr; gap: 28px 56px; align-items: end; }
+.la-spalten { display: grid; grid-template-columns: repeat(3, 1fr); gap: 40px; }
+.la-spalten article { border-top: 2px solid var(--accent); padding-top: 16px; min-width: 0; }
+.la-spalten h4 { margin: 20px 0 6px; font-size: 14px; font-weight: 650; letter-spacing: 0; color: var(--ink); }
+.la-spalten ul { margin: 0; padding: 0; list-style: none; font-size: 15px; } .la-spalten li { padding-block: 8px; line-height: 1.45; border-top: .5px solid var(--border-strong); }
+.la-spalten h4 + ul + h4 + ul { color: var(--text-muted); }
+.la-hinweis { font-size: 15px; }
+
 /* E-Rechnung */
 .erechnung { background: var(--bg-muted); padding-block: clamp(64px, 8vw, 104px); }
 .erechnung .wrap { display: grid; grid-template-columns: 1fr 1.15fr; gap: 56px; align-items: center; }
@@ -117,7 +127,7 @@ textarea, form input[type=email] { width: 100%; padding: 12px 14px; border: 1px 
 @media (max-width: 900px) {
   .hero-text, .erechnung .wrap, .grenzen, .rueckmeldung { grid-template-columns: 1fr; gap: 28px; }
   .spur { grid-template-columns: 1fr; } .schritte { display: grid; gap: 56px; padding-top: 32px; } .schritte article, .schritte article:last-child { min-height: 0; }
-  .si-spalten { grid-template-columns: 1fr; gap: 18px; }
+  .si-spalten { grid-template-columns: 1fr; gap: 18px; } .la-kopf { grid-template-columns: 1fr; gap: 16px; } .la-spalten { grid-template-columns: 1fr; gap: 36px; }
 }
 @media (max-width: 600px) {
   .wrap { width: calc(100% - 32px); }

@@ -1,9 +1,9 @@
 import { BellRing, CalendarClock, Copy, Download, FileCheck2, FilePlus2, FileText, Plus, ReceiptText, Send, Trash2, Undo2, UserPlus, X } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
-import { errText, useAction, useApp, useKeys, useLoad, vatStatus } from '../app'
-import { addDays, date, dateTime, eur, plural, today } from '../fmt'
+import { errText, kannLand, saetzeAm, useAction, useApp, useKeys, useLoad, vatStatus, type Land } from '../app'
+import { addDays, date, dateTime, eur, plural, satz, today } from '../fmt'
 import { call, mod, type Json } from '../host'
-import { Amount, Button, DateInput, Empty, Field, IconButton, Loading, MoneyInput, Page, rowProps, SearchInput, Segmented, Select, Tag, Unchecked } from '../ui'
+import { Amount, Button, DateInput, Empty, Field, IconButton, Loading, Modal, MoneyInput, Page, rowProps, SearchInput, Segmented, Select, Tag, Unchecked } from '../ui'
 import { ContactDialog } from './Contacts'
 import { useExport } from './Reports'
 
@@ -51,12 +51,25 @@ export const sumOf = (items: Json[], mode: string) => {
   const by: Record<string, number> = {}
   for (const i of items) by[i.rate] = (by[i.rate] ?? 0) + Math.round((i.qty * i.price) / 1000)
   const net = Object.values(by).reduce((s, x) => s + x, 0)
-  const tax = mode === 'regel' ? Object.entries(by).reduce((s, [r, x]) => s + Math.round((x * +r) / 100), 0) : 0
+  // Sätze haben höchstens eine Nachkommastelle. Gerechnet wird mit Zehnteln, sonst rundet das Komma falsch.
+  const tax = mode === 'regel' ? Object.entries(by).reduce((s, [r, x]) => s + Math.round((x * Math.round(+r * 10)) / 1000), 0) : 0
   return { net, tax, gross: net + tax }
 }
-export const modeOptions = (home: string, cur: string): [string, string][] => [...([['regel', 'Deutschland, mit USt'], ['klein', 'Kleinunternehmer (§ 19)'], ['befreit', 'Steuerfrei (§ 4 UStG)']] as [string, string][]).filter(([k]) => k === home || k === cur), ['eudl', 'EU-Firma, Leistung (Reverse Charge)'], ['igl', 'EU-Firma, Warenlieferung'], ['drittland', 'Außerhalb der EU']]
+/** Steuerfälle, die zum Status der Firma passen. Ein früherer Eintrag bleibt sichtbar. */
+export const modeOptions = (l: Land, status: string, cur: string): [string, string][] => l.rechnung.faelle.filter((f) => !f.status.length || f.status.includes(status) || f.id === cur).map((f) => [f.id, f.label])
+/** Der übliche Fall für Kunden im Inland */
+export const homeMode = (l: Land, status: string) => (l.rechnung.faelle.find((f) => f.status.includes(status)) ?? l.rechnung.faelle[0]).id
+/** Vorbelegter Satz einer neuen Position */
+export const startSatz = (l: Land, mode: string, tag: string) => (mode === 'regel' ? saetzeAm(l, tag)[0] ?? 0 : 0)
+/** Kommt eine Rechnung zu einem Fall mit Steuer, brauchen Positionen ohne Satz einen */
+export const modeWechsel = (l: Land, items: Json[], mode: string, tag: string) => (mode === 'regel' && !l.rechnung.null_satz ? items.map((i) => (i.rate ? i : { ...i, rate: startSatz(l, mode, tag) })) : items)
 
-export function ItemsEditor({ items, regel, onChange, sums }: { items: Json[]; regel: boolean; onChange: (items: Json[]) => void; sums: Json }) {
+export function ItemsEditor({ items, mode, tag, onChange, sums }: { items: Json[]; mode: string; /** Tag der Leistung, er bestimmt die Sätze */ tag: string; onChange: (items: Json[]) => void; sums: Json }) {
+  const { land } = useApp()
+  const regel = mode === 'regel'
+  const konten = land.rechnung.konten
+  const usual = land.rechnung.faelle.find((f) => f.id === mode)?.konto || konten[0]?.[0] || ''
+  const rates = (cur: number): [string, string][] => [...saetzeAm(land, tag), ...(land.rechnung.null_satz ? [0] : [])].concat(cur).filter((r, i, l) => l.indexOf(r) === i).map((r) => [String(r), `${satz(r)} %`])
   // Zwei Felder können ihre Werte melden, bevor neu gezeichnet wird. Deshalb zählt immer die jüngste Liste.
   const latest = useRef(items)
   latest.current = items
@@ -71,11 +84,12 @@ export function ItemsEditor({ items, regel, onChange, sums }: { items: Json[]; r
           <textarea rows={2} aria-label="Beschreibung" placeholder="Was hast du geleistet?" value={it.text} onChange={(e) => item(i, { text: e.target.value })} />
           <IconButton label="Position entfernen" disabled={items.length === 1} onClick={() => set(items.filter((_, n) => n !== i))}><X size={15} /></IconButton>
           <div className="item-row"><QtyInput value={it.qty} onCommit={(x) => item(i, { qty: x })} /><input className="unit" list="units" aria-label="Einheit" value={it.unit} onChange={(e) => item(i, { unit: e.target.value })} /><MoneyInput aria-label="Einzelpreis netto" value={it.price} onCommit={(x) => item(i, { price: x })} />
-            {regel && <Select aria-label="Steuersatz" value={String(it.rate)} onChange={(x) => item(i, { rate: +x })} options={[['19', '19 %'], ['7', '7 %'], ['0', '0 %']]} />}<b className="num">{eur(Math.round((it.qty * it.price) / 1000))}</b></div>
+            {regel && <Select aria-label="Steuersatz" value={String(it.rate)} onChange={(x) => item(i, { rate: +x })} options={rates(it.rate)} />}<b className="num">{eur(Math.round((it.qty * it.price) / 1000))}</b></div>
+          {konten.length > 1 && <label className="item-konto"><span>Erlös aus</span><Select aria-label="Erlöskonto" value={it.konto || usual} onChange={(x) => item(i, { konto: x })} options={konten} /></label>}
         </div>
       ))}
-      <Button kind="ghost" icon={<Plus size={15} />} onClick={() => set([...items, { text: '', qty: 1000, unit: last?.unit ?? '', price: 0, rate: last?.rate ?? 19 }])}>Position hinzufügen</Button>
-      <dl className="sums"><dt>Netto</dt><dd className="num">{eur(sums.net)}</dd>{regel && <><dt>Umsatzsteuer</dt><dd className="num">{eur(sums.tax)}</dd></>}<dt><b>{plural(items.length, 'Position', 'Positionen')}, gesamt</b></dt><dd className="num"><b>{eur(sums.gross)}</b></dd></dl>
+      <Button kind="ghost" icon={<Plus size={15} />} onClick={() => set([...items, { text: '', qty: 1000, unit: last?.unit ?? '', price: 0, rate: last?.rate ?? startSatz(land, mode, tag), ...(last?.konto ? { konto: last.konto } : {}) }])}>Position hinzufügen</Button>
+      <dl className="sums"><dt>Netto</dt><dd className="num">{eur(sums.net)}</dd>{regel && <><dt>{land.worte.steuer}</dt><dd className="num">{eur(sums.tax)}</dd></>}<dt><b>{plural(items.length, 'Position', 'Positionen')}, gesamt</b></dt><dd className="num"><b>{eur(sums.gross)}</b></dd></dl>
     </section>
   )
 }
@@ -98,17 +112,36 @@ function PdfPages({ id, stamp }: { id: number | null; stamp: unknown }) {
   </div></div>
 }
 
+/** Mahnung mit Zins und Gebühr, wo das Land beides vorsieht */
+function DunDialog({ v, level, onClose, onSave }: { v: Json; level: string; onClose: () => void; onSave: (x: Json) => void }) {
+  const { land } = useApp()
+  const m = land.rechnung.mahnung!
+  const { data } = useLoad<Json>('invoice.zins', { id: v.id })
+  const [zins, setZins] = useState(false)
+  const [fee, setFee] = useState(m.gebuehr)
+  return (
+    <Modal title={`${level} zu ${v.number}`} onClose={onClose} foot={<><Button onClick={onClose}>Abbrechen</Button><Button kind="primary" keys="⌘↩" onClick={() => onSave({ zins, gebuehr: fee })}>PDF sichern</Button></>}>
+      <p className="soft">Offen sind {eur(v.open)}, fällig seit {date(v.due_date)}. Beides unten ist freiwillig, steht nur im Schreiben und wird nicht gebucht.</p>
+      <label className="check-line"><input type="checkbox" checked={zins} disabled={!data?.satz} onChange={(e) => setZins(e.target.checked)} /><span>Verzugszins verlangen{data?.satz ? `: ${eur(data.zins)}` : ''}<small>{data?.satz ? `${data.satz} % im Jahr auf den offenen Betrag, taggenau mit 365 Tagen gerechnet.` : 'Dafür ist kein Zinssatz hinterlegt.'}</small></span></label>
+      <div className="gap"><Field label={m.gebuehr_name}>{(id) => <MoneyInput id={id} value={fee} onCommit={setFee} />}</Field></div>
+      <p className="soft gap">{m.hinweis}</p>
+      <dl className="sums gap"><dt><b>Im Schreiben verlangt</b></dt><dd className="num"><b>{eur(v.open + (zins ? data?.zins ?? 0 : 0) + fee)}</b></dd></dl>
+    </Modal>
+  )
+}
+
 export function InvoicePage() {
-  const { params, company, go, bump, toast, ask } = useApp()
+  const { params, company, go, bump, toast, ask, land } = useApp()
   const { run, busy } = useAction()
   const { save: exportFile } = useExport()
   const { data: contacts } = useLoad<Json[]>('contact.list')
-  const home = vatStatus(company)
-  const [v, setV] = useState<Json | null>(() => params.id ? null : { kind: params.kind ?? 'rechnung', status: 'entwurf', contact_id: params.contact_id ?? null, date: today(), service_date: today(), due_date: addDays(today(), company.payment_days), tax_mode: home, intro: params.kind === 'angebot' ? 'vielen Dank für Ihre Anfrage. Gern bieten wir Ihnen an:' : 'vielen Dank für Ihren Auftrag. Wir berechnen wie vereinbart:', outro: '', items: [{ text: '', qty: 1000, unit: 'Std.', price: 0, rate: home === 'regel' ? 19 : 0 }], net: 0, tax: 0, gross: 0 })
+  const home = homeMode(land, vatStatus(company))
+  const tagVon = (x: Json) => x.service_date || x.date || today()
+  const [v, setV] = useState<Json | null>(() => params.id ? null : { kind: params.kind ?? 'rechnung', status: 'entwurf', contact_id: params.contact_id ?? null, date: today(), service_date: today(), due_date: addDays(today(), company.payment_days), tax_mode: home, intro: params.kind === 'angebot' ? 'vielen Dank für Ihre Anfrage. Gern bieten wir Ihnen an:' : 'vielen Dank für Ihren Auftrag. Wir berechnen wie vereinbart:', outro: '', items: [{ text: '', qty: 1000, unit: 'Std.', price: 0, rate: startSatz(land, home, today()) }], net: 0, tax: 0, gross: 0 })
   const [error, setError] = useState('')
   const [stamp, setStamp] = useState(0)
   const [saved, setSaved] = useState(true)
-  const [dialog, setDialog] = useState<'new' | 'edit' | ''>('')
+  const [dialog, setDialog] = useState<'new' | 'edit' | 'dun' | ''>('')
   const cur = useRef(v)
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined)
   const chain = useRef<Promise<unknown>>(Promise.resolve())
@@ -150,8 +183,13 @@ export function InvoicePage() {
     const c = cur.current!
     if (!c.id) return toast('Trage zuerst Kunde und Positionen ein.', { error: true })
     const offer = c.kind === 'angebot'
+    const p = await run(() => call('invoice.check', { id: c.id }))
+    if (!p) return
+    if (p.fehlt.length === 1) return toast(p.fehlt[0], { error: true })
+    if (p.fehlt.length) { await ask({ title: offer ? 'Für das Angebot fehlt noch etwas' : 'Für die Rechnung fehlt noch etwas', text: <ul className="bullets">{p.fehlt.map((m: string) => <li key={m}>{m}</li>)}</ul>, ok: 'Verstanden', nurOk: true }); return }
+    for (const f of p.fragen) if (!(await ask({ title: 'Trotzdem stellen?', text: f.text, ok: 'Trotzdem stellen' }))) return
     if (!(await ask({ title: offer ? 'Angebot fertigstellen?' : 'Rechnung stellen?', text: offer ? 'Das Angebot bekommt eine Nummer und lässt sich danach nicht mehr ändern.' : 'Die Rechnung bekommt eine fortlaufende Nummer, wird gebucht und lässt sich danach nur noch stornieren.', ok: offer ? 'Fertigstellen' : 'Rechnung stellen' }))) return
-    const r = await run(() => call('invoice.issue', { id: c.id }))
+    const r = await run(() => call('invoice.issue', { id: c.id, bestaetigt: p.fragen.map((f: Json) => f.id) }))
     if (r) { apply(r); setStamp((s) => s + 1); bump(); toast(`${r.number} ist fertig.`, { action: { label: 'PDF sichern', run: () => pdf(r.id) } }) }
   }
   const pdf = (id: number) => exportFile(() => call('invoice.pdf', { id }), 'Rechnung')
@@ -168,23 +206,31 @@ export function InvoicePage() {
       const d = await ask({ title: `${v.number} stornieren?`, text: 'Es entsteht eine Stornorechnung mit eigener Nummer und eine Gegenbuchung.', ok: 'Stornieren', danger: true, date: [today(), company.locked_until ? addDays(company.locked_until, 1) : '', v.date].sort().pop() })
       if (d) { const r = await run(() => call('invoice.cancel', { id: v.id, date: d })); if (r) { bump(); go('invoice', { id: r.id }); toast(`Storniert mit ${r.number}.`) } }
     }
-    const dun = async () => { const level = LEVELS[Math.min(2, v.dunning_level)]; if (await exportFile(() => call('invoice.dun', { id: v.id }), level, v.number)) load(v.id); else load(v.id) }
+    const level = LEVELS[Math.min(2, v.dunning_level)]
+    const dun = async (x: Json = {}) => {
+      setDialog('')
+      let missing: string[] = []
+      await exportFile(async () => { const f = await call('invoice.dun', { id: v.id, ...x }); missing = f.fehlt ?? []; return f }, level, v.number)
+      if (missing.length) toast(`Ohne Zahlteil erstellt. ${missing.join(' ')}`, { error: true })
+      load(v.id)
+    }
     return (
       <Page wide title={`${name} ${v.number}`} sub={v.customer} actions={<><Button onClick={() => go('invoices')}>Alle Rechnungen</Button><Button kind="primary" icon={<Download size={15} />} onClick={() => pdf(v.id)}>PDF sichern</Button></>}>
+        {dialog === 'dun' && <DunDialog v={v} level={level} onClose={() => setDialog('')} onSave={dun} />}
         <div className="split invoice"><div className="doc-form"><div className="doc-scroll">
           <div className="invoice-sum"><b className="num big">{eur(v.gross)}</b>{v.status === 'storniert' ? <Tag>storniert</Tag> : v.kind === 'rechnung' ? v.open ? <Tag tone={late ? 'red' : 'amber'}>{eur(v.open)} offen</Tag> : <Tag tone="green">bezahlt</Tag> : null}</div>
-          <dl><dt>Datum</dt><dd>{date(v.date)}</dd>{v.due_date && v.kind !== 'storno' && <><dt>{offer ? 'Gültig bis' : 'Fällig am'}</dt><dd>{date(v.due_date)}</dd></>}<dt>Netto</dt><dd>{eur(v.net)}</dd><dt>Umsatzsteuer</dt><dd>{eur(v.tax)}</dd>{v.dunning_level > 0 && <><dt>Mahnstand</dt><dd>{LEVELS[v.dunning_level - 1]} am {date(v.dunning_date)}</dd></>}</dl>
+          <dl><dt>Datum</dt><dd>{date(v.date)}</dd>{v.due_date && v.kind !== 'storno' && <><dt>{offer ? 'Gültig bis' : 'Fällig am'}</dt><dd>{date(v.due_date)}</dd></>}<dt>Netto</dt><dd>{eur(v.net)}</dd>{v.tax_mode !== 'keine' && <><dt>{land.worte.steuer}</dt><dd>{eur(v.tax)}</dd></>}{v.dunning_level > 0 && <><dt>Mahnstand</dt><dd>{LEVELS[v.dunning_level - 1]} am {date(v.dunning_date)}</dd></>}</dl>
           <div className="stack">
             {offer && <Button kind="primary" icon={<ReceiptText size={15} />} busy={busy} onClick={() => copy('rechnung')}>Rechnung daraus machen</Button>}
             {v.einvoice?.possible && <Button icon={<FileCheck2 size={15} />} disabled={v.einvoice.missing.length > 0} onClick={() => exportFile(() => call('invoice.xml', { id: v.id }), 'E-Rechnung', v.number)}>E-Rechnung sichern (XRechnung)</Button>}
             {v.document_id && <Button icon={<FileText size={15} />} onClick={() => go('doc', { id: v.document_id })}>Buchung und Zahlungen</Button>}
             {v.kind !== 'storno' && <Button icon={<Copy size={15} />} busy={busy} onClick={() => copy(v.kind)}>Als neuen Entwurf kopieren</Button>}
-            {late && v.status === 'gestellt' && v.kind === 'rechnung' && <Button icon={<BellRing size={15} />} onClick={dun}>{LEVELS[Math.min(2, v.dunning_level)]} als PDF</Button>}
+            {late && v.status === 'gestellt' && v.kind === 'rechnung' && <Button icon={<BellRing size={15} />} onClick={() => (land.rechnung.mahnung ? setDialog('dun') : dun())}>{level} als PDF</Button>}
             {v.status === 'gestellt' && v.kind === 'rechnung' && <Button kind="ghost" icon={<Undo2 size={15} />} busy={busy} onClick={cancel}>Stornieren</Button>}
           </div>
-          {!offer && <EInvoiceHint e={v.einvoice} />}
+          {!offer && kannLand(land, 'xrechnung') && <EInvoiceHint e={v.einvoice} />}
           {v.einvoice?.possible && <Unchecked id="xrechnung" />}
-          <p className="soft">{v.einvoice?.possible ? 'Firmen in Deutschland schickst du die XRechnung, das PDF gern dazu. ' : ''}Verschicken musst du beides selbst, ein E-Mail-Versand ist noch nicht verbunden.</p>
+          <p className="soft">{v.einvoice?.possible ? 'Firmen in Deutschland schickst du die XRechnung, das PDF gern dazu. ' : ''}Verschicken musst du {kannLand(land, 'xrechnung') ? 'beides' : 'das PDF'} selbst, ein E-Mail-Versand ist noch nicht verbunden.</p>
           {v.history?.length > 0 && <details className="history" open><summary>Verlauf</summary><ol>{v.history.map((h: Json, i: number) => <li key={i}><time>{dateTime(h.at)}</time>{h.summary}</li>)}</ol></details>}
         </div></div><PdfPages id={v.id} stamp={stamp} /></div>
       </Page>
@@ -192,7 +238,6 @@ export function InvoicePage() {
   }
 
   const contact = contacts?.find((c) => c.id === v.contact_id)
-  const regel = v.tax_mode === 'regel'
   return (
     <Page wide title={v.id ? (offer ? 'Angebotsentwurf' : 'Rechnungsentwurf') : offer ? 'Neues Angebot' : 'Neue Rechnung'} sub={v.id ? (saved ? 'Entwurf gespeichert' : 'Speichert …') : 'Wird beim Schreiben automatisch gespeichert'}
       actions={<>{v.id && <Button kind="ghost" icon={<Trash2 size={15} />} onClick={async () => { if (await ask({ title: 'Entwurf löschen?', text: 'Er hat noch keine Nummer, es entsteht keine Lücke.', ok: 'Löschen', danger: true })) { clearTimeout(timer.current); dirty.current = false; await chain.current; if (await run(() => call('invoice.delete', { id: v.id }).then(() => true))) { bump(); go('invoices') } } }}>Löschen</Button>}
@@ -205,10 +250,10 @@ export function InvoicePage() {
           <Field label={offer ? 'Angebotsdatum' : 'Rechnungsdatum'}>{(id) => <DateInput id={id} value={v.date} onCommit={(x) => change({ date: x })} />}</Field>
           {!offer && <Field label="Leistungsdatum">{(id) => <DateInput id={id} value={v.service_date} onCommit={(x) => change({ service_date: x })} />}</Field>}
           <Field label={offer ? 'Gültig bis' : 'Zahlbar bis'}>{(id) => <DateInput id={id} value={v.due_date} onCommit={(x) => change({ due_date: x })} />}</Field>
-          <Field label="Umsatzsteuer">{(id) => <Select id={id} value={v.tax_mode} onChange={(x) => change({ tax_mode: x })} options={modeOptions(home, v.tax_mode)} />}</Field>
+          <Field label={land.worte.steuer}>{(id) => <Select id={id} value={v.tax_mode} onChange={(x) => change({ tax_mode: x, items: modeWechsel(land, cur.current!.items, x, tagVon(v)) })} options={modeOptions(land, vatStatus(company), v.tax_mode)} />}</Field>
         </div>
         <Field wide label="Einleitung">{(id) => <textarea id={id} rows={2} value={v.intro} onChange={(e) => change({ intro: e.target.value })} />}</Field>
-        <ItemsEditor items={v.items} regel={regel} onChange={(items) => change({ items })} sums={v} />
+        <ItemsEditor items={v.items} mode={v.tax_mode} tag={tagVon(v)} onChange={(items) => change({ items })} sums={v} />
         <Field wide label="Schlusstext">{(id) => <textarea id={id} rows={2} value={v.outro} placeholder="Zum Beispiel ein Dank oder ein Hinweis zum Projekt" onChange={(e) => change({ outro: e.target.value })} />}</Field>
         {!offer && v.id && v.contact_id && v.einvoice?.possible && <EInvoiceHint e={v.einvoice} />}
       </div></div><PdfPages id={v.id ?? null} stamp={stamp} /></div>

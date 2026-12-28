@@ -48,6 +48,44 @@ fn out_of_order() -> bool {
     cfg!(debug_assertions) && std::env::var_os("BP_PRUEF_TEXTERKENNUNG").is_some_and(|p| !std::path::Path::new(&p).exists())
 }
 
+/// Breite einer PDF-Seite beim Suchen nach QR-Codes. Der dichteste Code einer QR-Rechnung hat 117 Felder auf 46 mm, das sind hier rund fünf Bildpunkte je Feld.
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+const CODE_WIDTH: u32 = 2900;
+
+/// QR-Codes in einem Graubild. Sehr dichte Codes findet der Leser nicht in jeder Größe, unscharfe Fotos oft nur verkleinert.
+/// Deshalb folgen weitere Größen, bis der Code einer QR-Rechnung da ist.
+#[cfg(any(target_os = "macos", target_os = "windows", test))]
+fn qr(w: usize, h: usize, px: &[u8]) -> Vec<String> {
+    let mut out: Vec<String> = vec![];
+    if px.len() < w * h {
+        return out;
+    }
+    for teil in [1.0, 0.75, 0.5, 0.87] {
+        let (n, m) = ((w as f64 * teil) as usize, (h as f64 * teil) as usize);
+        if n < 21 || m < 21 {
+            break;
+        }
+        // Mittel aus vier Stellen des Feldes, das zu einem Bildpunkt des kleineren Bildes gehört
+        let at = |x: usize, y: usize| {
+            let p = |v: usize, d: f64, max: usize| (((v as f64 + d) / teil) as usize).min(max - 1);
+            let (a, b, c, d) = (p(x, 0.25, w), p(x, 0.75, w), p(y, 0.25, h) * w, p(y, 0.75, h) * w);
+            ((px[c + a] as u16 + px[c + b] as u16 + px[d + a] as u16 + px[d + b] as u16) / 4) as u8
+        };
+        // Ein Fehler in der Bibliothek darf den Import des Belegs nicht abbrechen
+        let found: Vec<String> = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            rqrr::PreparedImage::prepare_from_greyscale(n, m, at).detect_grids().iter().filter_map(|g| g.decode().ok()).map(|(_, t)| t).collect()
+        }))
+        .unwrap_or_default();
+        out.extend(found);
+        if out.iter().any(|t| bp_core::qrrechnung::QrRechnung::erkannt(t)) {
+            break;
+        }
+    }
+    out.sort();
+    out.dedup();
+    out
+}
+
 /// Windows trennt Satzzeichen als eigene Wörter ab und liest Bindestriche als lange Striche: „9 , 02“, „Bon—Nr .“
 #[cfg(any(target_os = "windows", test))]
 fn tidy(line: &str) -> String {
@@ -96,6 +134,9 @@ impl Recognizer for SystemRecognizer {
     fn analyze(&self, bytes: &[u8], mime: &str) -> Res<Analysis> {
         if mime == "application/pdf" { win::pdf(bytes) } else { win::photo(bytes) }
     }
+    fn codes(&self, bytes: &[u8], mime: &str) -> Vec<String> {
+        win::codes(bytes, mime == "application/pdf").unwrap_or_default()
+    }
 }
 
 #[cfg(not(any(target_os = "macos", target_os = "windows")))]
@@ -109,6 +150,9 @@ impl Recognizer for SystemRecognizer {
 impl Recognizer for SystemRecognizer {
     fn analyze(&self, bytes: &[u8], mime: &str) -> Res<Analysis> {
         objc2::rc::autoreleasepool(|_| if mime == "application/pdf" { mac::pdf(bytes) } else { mac::photo(bytes) })
+    }
+    fn codes(&self, bytes: &[u8], mime: &str) -> Vec<String> {
+        objc2::rc::autoreleasepool(|_| mac::codes(bytes, mime == "application/pdf"))
     }
 }
 
@@ -138,15 +182,46 @@ mod mac {
         Ok(data.ok_or("Die Vorschau ließ sich nicht erzeugen.")?.to_vec())
     }
 
-    fn render(page: &PDFPage) -> Res<(CFRetained<CGImage>, u32, u32)> {
+    /// Helligkeit je Bildpunkt, von oben links nach unten rechts
+    fn grey(img: &CGImage) -> Option<(usize, usize, Vec<u8>)> {
+        let (w, h) = (CGImage::width(Some(img)), CGImage::height(Some(img)));
+        let mut px = vec![255u8; w * h];
+        let space = CGColorSpace::new_device_gray()?;
+        // SAFETY: Der Speicher fasst genau h Zeilen zu w Bytes und lebt länger als die Zeichenfläche.
+        let ctx = unsafe { CGBitmapContextCreate(px.as_mut_ptr().cast(), w, h, 8, w, Some(&space), CGImageAlphaInfo::None.0) }?;
+        CGContext::draw_image(Some(&ctx), CGRect::new(CGPoint::new(0.0, 0.0), CGSize::new(w as CGFloat, h as CGFloat)), Some(img));
+        drop(ctx);
+        Some((w, h, px))
+    }
+
+    pub fn codes(bytes: &[u8], pdf: bool) -> Vec<String> {
+        let images: Vec<_> = if pdf {
+            // SAFETY: wie in `pdf`
+            let Some(doc) = (unsafe { PDFDocument::initWithData(PDFDocument::alloc(), &NSData::with_bytes(bytes)) }) else { return vec![] };
+            let count = if unsafe { doc.isLocked() } { 0 } else { unsafe { doc.pageCount() } };
+            let mut out = vec![];
+            for i in 0..count.min(MAX_PAGES) {
+                // Eine Seite nach der anderen, sonst liegen alle Bilder zugleich im Speicher
+                if let Some((w, h, px)) = unsafe { doc.pageAtIndex(i) }.and_then(|p| render(&p, CODE_WIDTH as f64).ok()).and_then(|(img, ..)| grey(&img)) {
+                    out.extend(qr(w, h, &px));
+                }
+            }
+            return out;
+        } else {
+            frames(bytes).map(|(i, _)| i).unwrap_or_default()
+        };
+        images.iter().filter_map(|i| grey(i)).flat_map(|(w, h, px)| qr(w, h, &px)).collect()
+    }
+
+    fn render(page: &PDFPage, width: f64) -> Res<(CFRetained<CGImage>, u32, u32)> {
         // SAFETY: reine Lesezugriffe auf eine gültige Seite
         let (b, rot) = unsafe { (page.boundsForBox(PDFDisplayBox::CropBox), page.rotation()) };
         let (pw, ph) = if rot % 180 == 0 { (b.size.width, b.size.height) } else { (b.size.height, b.size.width) };
         if pw < 1.0 || ph < 1.0 {
             return Err("Die PDF-Seite hat keine Größe.".into());
         }
-        let scale = WIDTH / pw;
-        let (w, h) = (WIDTH as usize, (ph * scale).round().clamp(1.0, 8000.0) as usize);
+        let scale = width / pw;
+        let (w, h) = (width as usize, (ph * scale).round().clamp(1.0, 8000.0) as usize);
         let space = CGColorSpace::new_device_rgb().ok_or("Farbraum fehlt.")?;
         // SAFETY: Null als Speicher heißt, dass das System ihn selbst verwaltet.
         let ctx = unsafe { CGBitmapContextCreate(std::ptr::null_mut(), w, h, 8, 0, Some(&space), CGImageAlphaInfo::PremultipliedLast.0) }.ok_or("Zu wenig Speicher für die Vorschau.")?;
@@ -221,7 +296,7 @@ mod mac {
         let (mut pages, mut lines, mut scanned, mut unread) = (vec![], vec![], false, String::new());
         for i in 0..count.min(MAX_PAGES) {
             let page = unsafe { doc.pageAtIndex(i) }.ok_or("Eine PDF-Seite fehlt.")?;
-            let (img, width, height) = render(&page)?;
+            let (img, width, height) = render(&page, WIDTH)?;
             let mut l = if unsafe { page.rotation() } == 0 { page_lines(&page, i) } else { vec![] };
             // Gescannte Seiten haben keinen brauchbaren Text
             if l.iter().map(|x| x.text.len()).sum::<usize>() < 20 {
@@ -232,12 +307,12 @@ mod mac {
             lines.extend(l);
             pages.push(PageImage { mime: "image/png".into(), width, height, bytes: encode(&img, false)? });
         }
-        Ok(Analysis { pages, page_count: count, lines, method: if scanned { "Texterkennung (Scan)" } else { "PDF-Text" }.into(), unread })
+        Ok(Analysis { pages, page_count: count, lines, method: if scanned { "Texterkennung (Scan)" } else { "PDF-Text" }.into(), unread, codes: vec![] })
     }
 
-    pub fn photo(bytes: &[u8]) -> Res<Analysis> {
+    /// Die Bilder einer Datei, richtig herum gedreht, und wie viele es insgesamt sind
+    fn frames(bytes: &[u8]) -> Res<(Vec<CFRetained<CGImage>>, usize)> {
         let data = CFData::from_bytes(bytes);
-        let (mut pages, mut lines, mut unread) = (vec![], vec![], String::new());
         // SAFETY: Optionen enthalten die von ImageIO erwarteten Typen.
         let (images, count) = unsafe {
             let src = CGImageSource::with_data(&data, None).ok_or("Das Bild ließ sich nicht öffnen.")?;
@@ -254,6 +329,12 @@ mod mac {
         if images.is_empty() {
             return Err("Das Bild ließ sich nicht öffnen.".into());
         }
+        Ok((images, count))
+    }
+
+    pub fn photo(bytes: &[u8]) -> Res<Analysis> {
+        let (images, count) = frames(bytes)?;
+        let (mut pages, mut lines, mut unread) = (vec![], vec![], String::new());
         for (i, img) in images.iter().enumerate() {
             let (width, height) = (CGImage::width(Some(img)) as u32, CGImage::height(Some(img)) as u32);
             if unread.is_empty() {
@@ -261,6 +342,6 @@ mod mac {
             }
             pages.push(PageImage { mime: "image/jpeg".into(), width, height, bytes: encode(img, true)? });
         }
-        Ok(Analysis { pages, page_count: count, lines, method: "Texterkennung (Foto)".into(), unread })
+        Ok(Analysis { pages, page_count: count, lines, method: "Texterkennung (Foto)".into(), unread, codes: vec![] })
     }
 }

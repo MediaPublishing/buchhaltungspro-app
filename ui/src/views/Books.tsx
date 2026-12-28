@@ -1,7 +1,7 @@
 import { FileText, Lock, NotebookPen, Pencil, TrendingDown, Undo2 } from 'lucide-react'
 import { useEffect, useState } from 'react'
-import { useAction, useApp, useLoad } from '../app'
-import { addDays, date, dateTime, eur, money, periodLabel, periodRange, plural, today } from '../fmt'
+import { useAction, useApp, useLoad, type Land } from '../app'
+import { addDays, date, dateTime, eur, money, periodLabel, periodRange, plural, spalte, today } from '../fmt'
 import { call, type Json } from '../host'
 import { AccountPicker, Amount, Button, DateInput, Empty, Field, IconButton, Loading, Modal, MoneyInput, Page, PeriodPicker, rowProps, SearchInput, Segmented, Tag, TaxSelect, TextInput } from '../ui'
 
@@ -58,7 +58,7 @@ function EntryRow({ id, onStorno }: { id: number; onStorno: (e: Json) => void })
   if (!e) return <Loading error={error} />
   return (
     <div className="entry">
-      <table className="booking"><thead><tr><th>Konto</th><th>Steuer</th><th className="r">Soll</th><th className="r">Haben</th></tr></thead>
+      <table className="booking"><thead><tr><th>Konto</th><th>Steuer</th><th className="r">{spalte('Soll')}</th><th className="r">{spalte('Haben')}</th></tr></thead>
         <tbody>{e.lines.map((l: Json, i: number) => <tr key={i}><td><b>{l.account}</b> {l.name}</td><td className="soft">{l.role === 'base' && l.tax !== 'OHNE' ? taxes.find((t) => t.code === l.tax)?.short : ''}</td><td className="r num">{l.debit ? money(l.debit) : ''}</td><td className="r num">{l.credit ? money(l.credit) : ''}</td></tr>)}</tbody></table>
       <div className="row">
         {e.document_id && <Button icon={<FileText size={14} />} onClick={() => go('doc', { id: e.document_id })}>Beleg öffnen</Button>}
@@ -104,7 +104,7 @@ export function Journal() {
 }
 
 export function Assets() {
-  const { period, bump, toast, go } = useApp()
+  const { period, bump, toast, go, land } = useApp()
   const { run, busy } = useAction()
   const [year, setYear] = useState(period.year)
   const { data, error } = useLoad<Json[]>('assets', { year })
@@ -118,7 +118,7 @@ export function Assets() {
     <Page title="Anlagen" sub={`Abschreibung ${year}: ${eur(sum)}`} actions={<><Segmented label="Jahr" value={String(year)} onChange={(v) => setYear(+v)} options={[-1, 0, 1].map((d) => [String(period.year + d), String(period.year + d)])} /><Button kind="primary" icon={<TrendingDown size={15} />} busy={busy} disabled={!open} onClick={book}>Abschreibung {year} buchen</Button></>}>
       {edit && <Modal title="Anlage bearbeiten" onClose={() => setEdit(null)} foot={<><Button onClick={() => setEdit(null)}>Abbrechen</Button><Button kind="primary" busy={busy} onClick={save}>Speichern</Button></>}>
         <div className="grid2"><Field wide label="Bezeichnung">{(id) => <TextInput id={id} live value={edit.name} onCommit={(v) => setEdit({ ...edit, name: v })} />}</Field>
-          <Field label="Nutzungsdauer in Monaten" hint="Richtwerte stehen in den amtlichen AfA-Tabellen.">{(id) => <TextInput id={id} live inputMode="numeric" value={String(edit.months)} onCommit={(v) => setEdit({ ...edit, months: parseInt(v, 10) || 0 })} />}</Field></div></Modal>}
+          <Field label="Nutzungsdauer in Monaten" hint={land.texte.nutzungsdauer}>{(id) => <TextInput id={id} live inputMode="numeric" value={String(edit.months)} onCommit={(v) => setEdit({ ...edit, months: parseInt(v, 10) || 0 })} />}</Field></div></Modal>}
       {!data ? <Loading error={error} /> : !data.length ? <Empty icon={<TrendingDown size={30} />} title="Noch keine Anlagen">Buche einen Beleg auf ein Anlagekonto, zum Beispiel Büroeinrichtung oder Computer. Die Anlage erscheint dann hier mit ihrem Abschreibungsplan.</Empty> : (
         <table className="list"><thead><tr><th>Anlage</th><th>Konto</th><th>Gekauft</th><th>Dauer</th><th className="r">Anschaffung</th><th className="r">Abschreibung {year}</th><th className="r">Restwert</th><th /></tr></thead>
           <tbody>{data.map((a) => [
@@ -126,15 +126,18 @@ export function Assets() {
             plan === a.id && <tr key={`${a.id}x`} className="expand"><td colSpan={8}><div className="plan">{a.plan.map((p: Json) => <div key={p.year}><small>{p.year}</small><b className="num">{eur(p.amount)}</b></div>)}</div>{a.document_id && <Button icon={<FileText size={14} />} onClick={() => go('doc', { id: a.document_id })}>Beleg öffnen</Button>}</td></tr>,
           ])}</tbody></table>
       )}
-      <p className="soft note">Linear und monatsgenau gerechnet. Geringwertige Wirtschaftsgüter werden im Kaufjahr voll abgeschrieben. Sonderabschreibungen besprichst du mit deiner Steuerberatung.</p>
+      <p className="soft note">{land.texte.anlagen_fuss}</p>
     </Page>
   )
 }
 
 const FIELD: Record<string, string> = {
   partner: 'Kontakt', number: 'Rechnungsnummer', doc_date: 'Rechnungsdatum', service_date: 'Leistungsdatum', due_date: 'Fällig am', gross: 'Betrag', tax_amount: 'Steuer', tax_rate: 'Steuersatz', direction: 'Belegart', paid_by: 'Bezahlt', note: 'Notiz', positions: 'Kontierung',
-  name: 'Name', legal_form: 'Rechtsform', owner: 'Inhaber', street: 'Straße', zip: 'PLZ', city: 'Ort', tax_no: 'Steuernummer', vat_id: 'USt-IdNr.', vat_method: 'Versteuerung', vat_period: 'Voranmeldung', small_business: 'Kleinunternehmer', vat_exempt: 'Steuerbefreiung nach § 4 UStG, Nr.', payment_days: 'Zahlungsziel in Tagen', invoice_next: 'Nächste Rechnungsnummer', invoice_prefix: 'Kürzel der Rechnungsnummer', email: 'E-Mail', phone: 'Telefon', bank_name: 'Bank', iban: 'IBAN', bic: 'BIC', datev_berater: 'DATEV-Beraternummer', datev_mandant: 'DATEV-Mandantennummer',
+  name: 'Name', legal_form: 'Rechtsform', owner: 'Inhaber', street: 'Straße', zip: 'PLZ', city: 'Ort', tax_no: 'Steuernummer', vat_method: 'Versteuerung', vat_mode: 'Steuerstatus', small_business: 'Kleinunternehmer', gwg_limit: 'Grenze für Kleingeräte', saldo: 'Saldosteuersätze', land: 'Land', chart: 'Kontenrahmen', waehrung: 'Währung', payment_days: 'Zahlungsziel in Tagen', invoice_next: 'Nächste Rechnungsnummer', invoice_prefix: 'Kürzel der Rechnungsnummer', email: 'E-Mail', phone: 'Telefon', bank_name: 'Bank', iban: 'IBAN', bic: 'BIC', datev_berater: 'DATEV-Beraternummer', datev_mandant: 'DATEV-Mandantennummer',
 }
+
+/** Feldnamen, die je Land anders heißen */
+const feld = (k: string, l: Land) => ({ vat_id: l.worte.uid, vat_period: l.worte.meldung_kurz, vat_exempt: l.worte.befreiung } as Record<string, string>)[k] ?? FIELD[k] ?? k
 
 const show = (v: Json): string => {
   if (v === null || v === undefined || v === '') return 'leer'
@@ -148,7 +151,7 @@ export function Audit() {
   const [object, setObject] = useState('')
   const [more, setMore] = useState<Json[]>([])
   const [end, setEnd] = useState(false)
-  const { tick } = useApp()
+  const { tick, land } = useApp()
   const { run, busy } = useAction()
   const { data, error } = useLoad<Json[]>('audit', { q, object })
   useEffect(() => { setMore([]); setEnd(false) }, [q, object, tick])
@@ -161,7 +164,7 @@ export function Audit() {
       {!data ? <Loading error={error} /> : !all.length ? <Empty title="Keine Einträge">Für diese Auswahl gibt es nichts.</Empty> : <>
         <table className="list audit"><thead><tr><th>Zeitpunkt</th><th>Vorgang</th><th>Was ist passiert</th></tr></thead>
           <tbody>{all.map((a) => <tr key={a.id}><td className="num soft">{dateTime(a.at)}</td><td><Tag tone={['storniert', 'gelöscht', 'entfernt', 'verworfen'].includes(a.action) ? 'red' : ['gebucht', 'gestellt', 'bezahlt', 'festgeschrieben'].includes(a.action) ? 'green' : 'grey'}>{a.action}</Tag></td>
-            <td>{a.summary}{Array.isArray(a.detail) && a.detail[0]?.field && <small>{a.detail.map((c: Json) => `${FIELD[c.field] ?? c.field}: ${show(c.from)} → ${show(c.to)}`).join(' · ')}</small>}</td></tr>)}</tbody></table>
+            <td>{a.summary}{Array.isArray(a.detail) && a.detail[0]?.field && <small>{a.detail.map((c: Json) => `${feld(c.field, land)}: ${show(c.from)} → ${show(c.to)}`).join(' · ')}</small>}</td></tr>)}</tbody></table>
         {!end && all.length >= 100 && <Button busy={busy} onClick={older}>Ältere anzeigen</Button>}
       </>}
     </Page>

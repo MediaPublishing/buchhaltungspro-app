@@ -1,14 +1,30 @@
-const nf = new Intl.NumberFormat('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
-const nf0 = new Intl.NumberFormat('de-DE', { maximumFractionDigits: 0 })
+/** Schreibweise der Beträge. Die Angaben kommen mit dem Land der Firma aus dem Rechenkern (land/mod.rs). */
+export interface Geld { waehrung: string; zeichen: string; vorn: boolean; tausend: string; komma: string }
+let geld: Geld = { waehrung: 'EUR', zeichen: '€', vorn: false, tausend: '.', komma: ',' }
+/** Gilt ab jetzt für jeden Betrag. main.tsx ruft das bei jedem Zeichnen mit dem Land der geöffneten Firma auf. */
+export const setGeld = (g: Geld) => { geld = g }
 
-/** Cent als "1.234,56" */
-export const money = (c: number) => nf.format(c / 100).replace('-', '−')
-export const eur = (c: number) => `${money(c)} €`
-/** Volle Euro für Achsen und Kacheln */
-export const eur0 = (c: number) => `${nf0.format(Math.round(c / 100)).replace('-', '−')} €`
+const ganz = (n: number, g: Geld) => String(n).replace(/\B(?=(\d{3})+$)/g, g.tausend)
+const mitZeichen = (zahl: string, g: Geld) => (g.vorn ? `${g.zeichen} ${zahl}` : `${zahl} ${g.zeichen}`)
+/** Betrag ohne Währung: "1.234,56" oder "1’234.56" */
+export const money = (c: number, g = geld) => { const n = Math.abs(c); return `${c < 0 ? '−' : ''}${ganz(Math.floor(n / 100), g)}${g.komma}${String(n % 100).padStart(2, '0')}` }
+/** Betrag mit der Währung der Firma */
+export const eur = (c: number, g = geld) => mitZeichen(money(c, g), g)
+/** Volle Beträge für Achsen und Kacheln */
+export const eur0 = (c: number, g = geld) => { const n = Math.round(c / 100); return mitZeichen(`${n < 0 ? '−' : ''}${ganz(Math.abs(n), g)}`, g) }
+/** Runde Grenze im Satz: "250 €" oder "CHF 400" */
+export const rund = (c: number, g = geld) => (c % 100 ? eur(c, g) : eur0(c, g))
+/** Währung für Felder */
+export const zeichen = () => geld.zeichen
+/** Kopf einer Spalte mit Beträgen ohne Zeichen. Andere Währungen als der Euro stehen dabei. */
+export const spalte = (label: string) => (geld.waehrung === 'EUR' ? label : `${label} in ${geld.zeichen}`)
+/** Steuersatz mit Komma: "8,1" */
+export const satz = (n: number | string) => String(n).replace('.', ',')
 
-export const parseMoney = (s: string): number | null => {
-  let t = s.replace(/[\s€']/g, '').replace('−', '-')
+/** So schreibt man die Währung neben einen Betrag. Eine fremde bleibt stehen, dann gilt die Eingabe als ungültig. */
+const KURZ: Record<string, RegExp> = { EUR: /€|EUR/gi, CHF: /CHF|SFr\.?|Fr\./gi }
+export const parseMoney = (s: string, g = geld): number | null => {
+  let t = s.replace(KURZ[g.waehrung] ?? '', '').replace(/[\s'’‘`´]/g, '').replace(/\.[-–—]+$/, '').replace('−', '-')
   const neg = t.startsWith('-') || t.endsWith('-')
   t = t.replace(/^[-+]|-$/g, '')
   if (!/^[\d.,]+$/.test(t)) return null
@@ -47,12 +63,13 @@ export const addDays = (iso: string, n: number) => { const d = new Date(`${iso}T
 
 export const MONTHS = ['Januar', 'Februar', 'März', 'April', 'Mai', 'Juni', 'Juli', 'August', 'September', 'Oktober', 'November', 'Dezember']
 
-export interface Period { mode: 'month' | 'quarter' | 'year'; year: number; idx: number }
+/** Das Halbjahr gibt es nur, wo jemand halbjährlich mit dem Amt abrechnet */
+export interface Period { mode: 'month' | 'quarter' | 'half' | 'year'; year: number; idx: number }
 export const periodRange = (p: Period) => {
-  const [a, b] = p.mode === 'year' ? [0, 11] : p.mode === 'quarter' ? [p.idx * 3, p.idx * 3 + 2] : [p.idx, p.idx]
+  const [a, b] = p.mode === 'year' ? [0, 11] : p.mode === 'half' ? [p.idx * 6, p.idx * 6 + 5] : p.mode === 'quarter' ? [p.idx * 3, p.idx * 3 + 2] : [p.idx, p.idx]
   return { from: toIso(new Date(p.year, a, 1)), to: toIso(new Date(p.year, b + 1, 0)) }
 }
-export const periodLabel = (p: Period) => (p.mode === 'year' ? `${p.year}` : p.mode === 'quarter' ? `${p.idx + 1}. Quartal ${p.year}` : `${MONTHS[p.idx]} ${p.year}`)
+export const periodLabel = (p: Period) => (p.mode === 'year' ? `${p.year}` : p.mode === 'half' ? `${p.idx + 1}. Halbjahr ${p.year}` : p.mode === 'quarter' ? `${p.idx + 1}. Quartal ${p.year}` : `${MONTHS[p.idx]} ${p.year}`)
 
 /** "1 Beleg", "3 Belege" */
 export const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`

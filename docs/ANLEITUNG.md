@@ -18,11 +18,61 @@ Für alle, die mit Buchhaltungspro arbeiten. Wie die App gebaut ist, steht in [E
 
 Die Windows-Version ist automatisch geprüft, aber noch wenig von Hand erprobt. Kommt dir etwas komisch vor, [melde es](../../../issues/new/choose).
 
+## Dein Land
+
+Buchhaltungspro kennt Deutschland, Österreich und die Schweiz. Vom Land hängen Konten, Steuersätze, Währung, Rechnungen, Auswertungen, Fristen und die Hilfe in der App ab. Du kannst Firmen aus allen drei Ländern nebeneinander führen.
+
+**So entsteht die Vorgabe.** Bei einer neuen Firma nimmt die App die Region deines Computers. Auf dem Mac steht sie unter **Systemeinstellungen › Allgemein › Sprache & Region**, unter Windows in den Einstellungen bei **Zeit und Sprache**. Die Sprache und dein Standort zählen nicht. Bei jeder anderen Region ist Deutschland voreingestellt.
+
+**So änderst du es.** Beim Anlegen der Firma und bei „Erst mit Beispielen ausprobieren“ wählst du ein anderes Land. Später geht es unter **Einstellungen › Firma und Steuer**, solange die Firma leer ist. Mit der ersten Buchung, dem ersten Beleg, der ersten Rechnung oder dem ersten Bankumsatz steht das Land fest. Dann legst du eine neue Firma an.
+
+Für Österreich und die Schweiz ist das die erste Fassung. Lass deine Steuerberatung oder deinen Treuhänder die erste Abrechnung ansehen. Die Regeln stammen überwiegend aus amtlichen Quellen, eine Kanzlei hat sie nicht geprüft.
+
+### Deutschland
+
+**Das geht:** SKR03 und SKR04, 19 und 7 %, Kleinunternehmer, EÜR, BWA, Werte für die Umsatzsteuer-Voranmeldung und die Zusammenfassende Meldung. Rechnungen als PDF mit GiroCode oder als XRechnung, SEPA-Datei, Buchungsdatei im DATEV-Format.
+
+**Das geht nicht:** Übertragung an ELSTER, Bilanz und Jahresabschluss. Für GmbH und UG erstellt den Abschluss deine Kanzlei. Der Rest steht unter [Was die App nicht kann](#was-die-app-nicht-kann).
+
+### Österreich
+
+**Das geht:** 20, 13, 10 und 4,9 % Umsatzsteuer, Kleinunternehmer, Übergang der Steuerschuld, Lieferungen und Leistungen in die EU, Ausfuhr. UVA und Zusammenfassende Meldung als Werte zum Übertragen, Einnahmen-Ausgaben-Rechnung, Rechnungen mit GiroCode, SEPA-Datei, Kassabuch, Anlagen. Für deine Kanzlei gibt es die Buchungen als CSV und Excel.
+
+**Das geht nicht:**
+
+- Registrierkasse und Signatur nach RKSV. Du brauchst eine ab 15.000 € Jahresumsatz, wenn davon mehr als 7.500 € bar eingehen. Karte vor Ort zählt als bar. Einen Beleg gibst du ab dem ersten Barumsatz.
+- Übermittlung an FinanzOnline und eine XML-Datei dafür.
+- E-Rechnungen an den Bund (ebInterface, Peppol).
+- Bilanz und Jahresabschluss. Für eine GmbH und alle anderen, die bilanzieren, ist die App nicht gedacht.
+- 19 % in Jungholz und Mittelberg, pauschalierte Landwirtschaft, Photovoltaik mit 0 %, Dreiecksgeschäfte, Differenzbesteuerung.
+- Investitionsfreibetrag, Gewinnfreibetrag, Basispauschalierung, Arbeitsplatzpauschale, degressive Abschreibung.
+- Lohnverrechnung.
+- Rechnungen über einzelne steuerfreie Umsätze, wenn du sonst umsatzsteuerpflichtig bist. Die schreibst du außerhalb und buchst sie hier.
+- Istbesteuerung mit über 2.000.000 € Vorjahresumsatz. Dann zählt die Vorsteuer schon mit der Rechnung, die App rechnet sie mit der Zahlung.
+- Kennzahlen der UVA für 2027. Die App nutzt die von 2026, die Vorgaben waren noch nicht veröffentlicht.
+
+### Schweiz
+
+**Das geht:** Franken, 8,1, 2,6 und 3,8 % MWST, für Leistungen bis Ende 2023 die früheren Sätze. Abrechnung effektiv oder mit Saldosteuersatz, nach vereinbarten oder vereinnahmten Entgelten. Rechnungen mit QR-Zahlteil, eingehende QR-Rechnungen aus PDF und Foto, Zahlungsdatei im Inland (pain.001), Kontoauszug camt.053, Erfolgsrechnung, Kassabuch, Anlagen. Für deinen Treuhänder gibt es die Buchungen als CSV und Excel.
+
+**Das geht nicht:**
+
+- Übermittlung an die ESTV und eine XML-Datei nach eCH-0217.
+- Jahresrechnung mit Bilanz und Anhang. Eine GmbH oder AG kann laufend buchen, der Abschluss bleibt beim Treuhänder.
+- Rechnungen, Konten und Zahlungen in Euro oder anderen Währungen.
+- Jährliche MWST-Abrechnung mit Raten, Gruppen, Meldeverfahren, Margenbesteuerung, Option, Einlageentsteuerung, Vorsteuerkorrektur und -kürzung, Privatanteile. Die Ziffern 205, 225, 280, 410, 415, 420, 900 und 910 trägst du selbst ein.
+- Pauschalsteuersätze für Gemeinwesen.
+- Lohnbuchhaltung, Verrechnungssteuer, kantonale Regeln.
+- eBill, Lastschrift und Alternative Verfahren im Zahlteil.
+- Oberfläche und Rechnungen in anderen Sprachen als Deutsch.
+
+Die Zahlungsdatei ist noch bei keiner Schweizer Bank getestet, das Schema dafür lag beim Bau nicht vor. Teste sie zuerst mit einem kleinen Betrag.
+
 ## Aus einem anderen Programm umsteigen
 
-Unter **Einstellungen › Sicherung und Daten › Daten übernehmen** holst du Kontakte, Anfangsbestände, offene Posten und Buchungen in die App. Exportiere sie im alten Programm als CSV, Excel (XLSX) oder im DATEV-Format. Ein ZIP öffnet die App selbst.
+Unter **Einstellungen › Sicherung und Daten › Daten übernehmen** holst du Kontakte, Anfangsbestände, offene Posten und Buchungen in die App. Exportiere sie im alten Programm als CSV oder Excel (XLSX), in Deutschland geht auch das DATEV-Format. Ein ZIP öffnet die App selbst. In Österreich und der Schweiz nimmst du für Buchungen die Konten und Steuerschlüssel deines Landes.
 
-Das ZIP aus dem DATEV-Export von Lexware Office, dessen Kontaktvorlage und Kontakte aus sevDesk erkennt die App. Geprüft ist das nur mit nachgebauten Beispieldateien, nicht mit einem echten Export.
+Für Deutschland gilt: Das ZIP aus dem DATEV-Export von Lexware Office, dessen Kontaktvorlage und Kontakte aus sevDesk erkennt die App. Geprüft ist das nur mit nachgebauten Beispieldateien, nicht mit einem echten Export.
 
 1. Zieh alle Dateien zusammen ins Fenster. Die App erkennt an den Überschriften, was darin steckt, und geht sie in der richtigen Reihenfolge mit dir durch. Liegt sie daneben, stellst du unter **Enthält** um. Übernimmst du alle Buchungen des Jahres, stecken die offenen Rechnungen schon darin, dann lass die Liste der offenen Posten weg.
 2. Prüfe die Zuordnung der Spalten. Unter jedem Feld steht ein Wert aus deiner Datei.
@@ -33,7 +83,7 @@ Unter **Bisherige Importe** machst du einen ganzen Import rückgängig, solange 
 
 ## Der erste Beleg
 
-1. Beim ersten Start wählst du, ob du deine Firma einrichtest oder mit einer erfundenen Demo-Firma übst. In der Demo kannst du nichts kaputtmachen.
+1. Beim ersten Start wählst du, ob du deine Firma einrichtest oder mit einer erfundenen Demo-Firma aus deinem Land übst. In der Demo kannst du nichts kaputtmachen.
 2. Zieh eine PDF-Rechnung oder ein Foto ins Fenster. Die App liest Lieferant, Datum, Betrag, Steuersatz und Rechnungsnummer. Gelb markiert ist, was sie gelesen hat.
 3. Vergleiche die Felder mit dem Original und ändere, was nicht stimmt.
 4. Darunter steht der Buchungsvorschlag mit Konto, Steuerschlüssel und Begründung. Passt das Konto nicht, wähle ein anderes. Die App merkt es sich für diesen Lieferanten.
@@ -45,16 +95,20 @@ Unter **Bisherige Importe** machst du einen ganzen Import rückgängig, solange 
 2. Zieh ihn ins Fenster. Bei CSV prüfst du kurz die Zuordnung der Spalten. Doppelte Umsätze erkennt die App.
 3. Zahlungen mit passendem Beleg ordnet sie selbst zu. Was übrig bleibt, steht unter **Aufgaben**: Beleg nachreichen, Vorschlag annehmen oder ohne Beleg auf ein Konto buchen.
 
+Der Auszug muss in der Währung deiner Firma sein, sonst lehnt die App ihn ab. In der Schweiz ordnet sie Zahlungen auch über die QR- oder Creditor-Referenz zu, wenn Betrag und Firma passen.
+
 ## Rechnungen schreiben
 
-Neue Rechnung mit `⌘N` oder `Strg+N`. Solange sie Entwurf ist, kannst du alles ändern. Mit **Rechnung stellen** bekommt sie ihre Nummer und wird gebucht, danach geht nur noch Storno. Du sicherst sie als PDF oder XRechnung und verschickst sie aus deinem Mailprogramm.
+Neue Rechnung mit `⌘N` oder `Strg+N`. Solange sie Entwurf ist, kannst du alles ändern. Mit **Rechnung stellen** bekommt sie ihre Nummer und wird gebucht, danach geht nur noch Storno. Du sicherst sie als PDF, in Deutschland auch als XRechnung, und verschickst sie aus deinem Mailprogramm. Fehlt eine Pflichtangabe deines Landes, sagt die App vorher, welche.
+
+In der Schweiz druckt die App Zahlteil und Empfangsschein auf das PDF. Dafür trägst du unter **Einstellungen › Firma und Steuer** Adresse und IBAN ein. Ob es eine QR-IBAN ist, erkennt sie selbst. Fehlt etwas, steht statt des Zahlteils ein Hinweis in der App.
 
 ## Monat abschließen
 
 **Monatsabschluss** zeigt, was noch fehlt, zum Beispiel ungebuchte Belege oder ein lückenhafter Auszug. Danach schreibst du den Monat fest. Festgeschriebene Buchungen änderst du nur noch per Storno, das Protokoll hält jede Änderung fest.
 
-- **Umsatzsteuer:** Unter **Auswertungen** stehen die Werte je Kennzahl. Du überträgst sie selbst in ELSTER.
-- **Steuerberatung:** Unter **Export** sicherst du eine Buchungsdatei im DATEV-Format. Lass den ersten Export von deiner Kanzlei testen.
+- **Umsatzsteuer:** Unter **Auswertungen** stehen die Werte je Kennzahl oder Ziffer. Du überträgst sie selbst, in Deutschland in ELSTER, in Österreich in FinanzOnline, in der Schweiz in das Portal der ESTV.
+- **Steuerberatung:** Unter **Export** sicherst du in Deutschland eine Buchungsdatei im DATEV-Format, in Österreich und der Schweiz die Buchungen als CSV oder Excel. Lass den ersten Export von deiner Kanzlei testen.
 
 ## Sichern
 
@@ -127,7 +181,7 @@ Buchen, ändern und festschreiben kann die AI-App nie. Ihre Vorschläge warten u
 
 ## Hilfe in der App
 
-Das Fragezeichen oben rechts oder `F1` erklärt den Bildschirm, auf dem du gerade bist. Darunter durchsuchst du alle häufigen Fragen. Das geht ohne Internet.
+Das Fragezeichen oben rechts oder `F1` erklärt den Bildschirm, auf dem du gerade bist. Darunter durchsuchst du alle häufigen Fragen. Du siehst die Artikel für das Land der offenen Firma. Das geht ohne Internet.
 
 ## Tastenkürzel
 
@@ -158,10 +212,12 @@ Belege und Buchungen verlassen den Rechner nur, wenn du sie exportierst oder ein
 
 ## Was die App nicht kann
 
-- Bank, ELSTER, DATEV und E-Mail sind nicht direkt verbunden.
+Das gilt in allen drei Ländern. Was nur in deinem Land fehlt, steht unter [Dein Land](#dein-land).
+
+- Bank, ELSTER, FinanzOnline, das Portal der ESTV, DATEV und E-Mail sind nicht direkt verbunden.
 - Die AI bucht nicht. Sie braucht dein eigenes AI-Abo oder einen API-Schlüssel.
 - Lohnabrechnung, Shop-Anbindung, Kostenstellen und mehrere Nutzer gibt es nicht.
 - Die Kasse ist ein Kassenbuch, keine Registrierkasse mit technischer Sicherheitseinrichtung.
-- DATEV-Datei, XRechnung und SEPA-Datei sind nicht amtlich geprüft. Teste die erste Datei jeder Art mit deiner Kanzlei, deinem Empfänger und deiner Bank.
+- DATEV-Datei, XRechnung und Zahlungsdateien sind nicht amtlich geprüft. Teste die erste Datei jeder Art mit deiner Kanzlei, deinem Empfänger und deiner Bank.
 - Kontonummern und Kennzahlen für 2027 sind nicht amtlich abgeglichen.
-- Die App ist nicht GoBD-zertifiziert und ersetzt keine Steuerberatung.
+- Die App hat kein GoBD-Testat und ersetzt weder Steuerberatung noch Treuhänder.

@@ -32,7 +32,7 @@ export function RestoreDialog({ onClose, note }: { onClose: () => void; note: st
 
 /** Einrichten in drei Schritten: Ort, Schlüssel, Notfallblatt und Probe */
 function Wizard({ old, onClose }: { old?: Json; onClose: () => void }) {
-  const { bump, toast } = useApp()
+  const { bump, toast, land } = useApp()
   const { run, busy } = useAction()
   const { data: found } = useLoad<Json[]>('vault.detect')
   const [step, setStep] = useState<'ort' | 'code' | 'fertig'>('ort')
@@ -62,7 +62,7 @@ function Wizard({ old, onClose }: { old?: Json; onClose: () => void }) {
       {!found ? <Loading /> : <div className="places">{places.map((p) => <label key={p.path} className={on.includes(p.path) ? 'on' : ''}><input type="checkbox" checked={on.includes(p.path)} disabled={!on.includes(p.path) && on.length > 2} onChange={(e) => setOn((l) => (e.target.checked ? [...l, p.path] : l.filter((x) => x !== p.path)))} /><span><b>{p.name}</b><small>{p.path.replace(/^.*\/Library\/Mobile Documents\/com~apple~CloudDocs/, 'iCloud Drive').replace(/^.*\/Library\/CloudStorage\//, '').replace(/^\/Users\/[^/]+/, '~')}</small></span></label>)}
         {!places.length && <p className="soft">Auf diesem {DEVICE} ist kein Cloud-Dienst eingerichtet. Wähle einen Ordner, am besten auf einem anderen Laufwerk.</p>}</div>}
       <Button kind="ghost" icon={<FolderPlus size={15} />} busy={busy} onClick={add}>Anderen Ordner oder Laufwerk wählen</Button>
-      <p className="tip gap">Buchhaltungsdaten müssen in Deutschland oder in der EU aufbewahrt werden, sonst meldest du es dem Finanzamt (§ 14b UStG). Prüfe, wo dein Cloud-Dienst speichert. Für Kundendaten brauchst du mit ihm außerdem einen Vertrag zur Auftragsverarbeitung.</p>
+      <p className="tip gap">{land.texte.speicherort}</p>
     </Modal>
   )
   if (step === 'code') return (

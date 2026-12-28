@@ -1,6 +1,6 @@
 import { ArrowLeft, CircleAlert, CircleCheck, Download, FileDown, Lock, Unplug } from 'lucide-react'
 import { useEffect, useState } from 'react'
-import { useAction, useApp, useLoad } from '../app'
+import { useAction, useApp, useLoad, type Land } from '../app'
 import { date, dateTime, eur, money, periodRange, plural, today } from '../fmt'
 import { call, reveal, saveFile, SHOW_FILE, type Json, type OutFile } from '../host'
 import { AccountPicker, Button, Empty, Loading, Page, PeriodPicker, rowProps, Segmented, Tag, Unchecked } from '../ui'
@@ -20,24 +20,28 @@ export function useExport() {
   }) }
 }
 
-const TABS: [string, string][] = [['euer', 'EÜR'], ['bwa', 'BWA'], ['susa', 'Summen und Salden'], ['ustva', 'Umsatzsteuer'], ['zm', 'EU-Meldung'], ['op', 'Offene Posten'], ['konto', 'Kontenblatt'], ['journal', 'Journal']]
+/** Reiter in der Reihenfolge des Landes. Das Kontenblatt steht vor dem Journal, das Kassenbuch hat einen eigenen Bereich. */
+const tabs = (l: Land) => l.berichte.filter(([id]) => id !== 'kasse').flatMap(([id, reiter]): [string, string][] => (id === 'journal' ? [['konto', 'Kontenblatt'], [id, reiter]] : [[id, reiter]]))
 
 export function Reports() {
-  const { params, period, setPeriod, go, company, accounts, checks } = useApp()
-  const [id, setId] = useState<string>(params?.id ?? 'euer')
+  const { params, period, setPeriod, go, company, land, accounts, checks } = useApp()
+  const [id, setId] = useState<string>(params?.id ?? land.ergebnisbericht)
+  const meldung = id === land.steuerbericht || id === 'zm'
+  const halb = company.vat_period === 'halbjahr'
   const [account, setAccount] = useState<string>(params?.account ?? '')
   const [back, setBack] = useState('')
   const { save, busy } = useExport()
-  // Die EÜR ist eine Jahresrechnung, die Voranmeldung nie
-  const natural = (v: string) => { if (v === 'euer' && period.mode !== 'year') setPeriod({ mode: 'year', year: period.year, idx: 0 }) }
-  useEffect(() => natural(params?.year ? 'euer' : id), [])
+  // Das Jahresergebnis ist eine Jahresrechnung, die Steuermeldung nie
+  const natural = (v: string) => { if (v === land.ergebnisbericht && period.mode !== 'year') setPeriod({ mode: 'year', year: period.year, idx: 0 }) }
+  useEffect(() => natural(params?.year ? land.ergebnisbericht : id), [])
   useEffect(() => {
-    if (!['ustva', 'zm'].includes(id) || period.mode !== 'year') return
+    // Wer halbjährlich abrechnet, sieht hier nur Halbjahre
+    if (!meldung || (period.mode !== 'year' && (period.mode === 'half') === halb)) return
     const last = [company.last_activity || today(), today()].sort()[0]
-    const month = +last.slice(0, 4) === period.year ? +last.slice(5, 7) - 1 : 11
-    const quarter = company.vat_period === 'quartal'
-    setPeriod({ mode: quarter ? 'quarter' : 'month', year: period.year, idx: quarter ? Math.floor(month / 3) : month })
-  }, [id, period, setPeriod, company])
+    const month = period.mode !== 'year' ? +periodRange(period).to.slice(5, 7) - 1 : +last.slice(0, 4) === period.year ? +last.slice(5, 7) - 1 : 11
+    const mode = halb ? 'half' : company.vat_period === 'quartal' ? 'quarter' : 'month'
+    setPeriod({ mode, year: period.year, idx: Math.floor(month / { half: 6, quarter: 3, month: 1 }[mode]) })
+  }, [meldung, halb, period, setPeriod, company])
   useEffect(() => { if (id === 'konto' && !account) setAccount([...accounts].sort((a, b) => b.used - a.used)[0]?.no ?? '') }, [id, account, accounts])
   const range = periodRange(period)
   const p = { id, ...range, account }
@@ -45,13 +49,13 @@ export function Reports() {
   const fresh = r && r.id === id
   const open = (x: Json) => { if (x.document) go('doc', { id: x.document }); else if (x.account) { setBack(id); setAccount(x.account); setId('konto') } }
   return (
-    <Page title="Auswertungen" sub={fresh ? r.subtitle : undefined} actions={<><PeriodPicker only={id === 'ustva' || id === 'zm' ? ['month', 'quarter'] : undefined} /><Button icon={<Download size={15} />} busy={busy} disabled={!fresh} onClick={() => save(() => call('report.pdf', p), 'PDF', r.title)}>Als PDF sichern</Button></>}>
-      <div className="filters"><Segmented label="Auswertung" value={id} onChange={(v) => { natural(v); setId(v); setBack('') }} options={TABS} /></div>
+    <Page title="Auswertungen" sub={fresh ? r.subtitle : undefined} actions={<><PeriodPicker only={meldung ? (halb ? ['half'] : ['month', 'quarter']) : undefined} /><Button icon={<Download size={15} />} busy={busy} disabled={!fresh} onClick={() => save(() => call('report.pdf', p), 'PDF', r.title)}>Als PDF sichern</Button></>}>
+      <div className="filters"><Segmented label="Auswertung" value={id} onChange={(v) => { natural(v); setId(v); setBack('') }} options={tabs(land)} /></div>
       {id === 'konto' && <div className="filters">{back && <Button kind="ghost" icon={<ArrowLeft size={15} />} onClick={() => { setId(back); setBack('') }}>Zurück</Button>}<AccountPicker value={account} onChange={(a) => setAccount(a.no)} /></div>}
       {!fresh ? <Loading error={error} /> : <article className="report">
         <header><h2>{r.title}</h2>
-          {(id === 'ustva' || id === 'zm') && <Tag><Unplug size={11} />ELSTER noch nicht verbunden</Tag>}
-          {range.to >= '2027' && ['euer', 'bwa', 'susa', 'ustva'].includes(id) && checks.some((c) => c.id === 'steuer2027' && !c.checked) && <Tag tone="amber"><CircleAlert size={11} />2027 nicht amtlich geprüft</Tag>}
+          {meldung && <Tag><Unplug size={11} />{land.worte.portal} {land.hinweis ? '' : 'noch '}nicht verbunden</Tag>}
+          {!land.hinweis && range.to >= '2027' && ['euer', 'bwa', 'susa', 'ustva'].includes(id) && checks.some((c) => c.id === 'steuer2027' && !c.checked) && <Tag tone="amber"><CircleAlert size={11} />2027 nicht amtlich geprüft</Tag>}
           {id === 'susa' && (r.meta.balanced ? <Tag tone="green"><CircleCheck size={11} />Soll und Haben sind gleich</Tag> : <Tag tone="red">Soll und Haben weichen ab</Tag>)}
         </header>
         {r.rows.length ? <table className={`report-table ${id}`}>
@@ -69,18 +73,43 @@ export function Reports() {
   )
 }
 
+/** Buchungen als CSV und Excel für Länder ohne DATEV-Stapel */
+function Buchungsliste() {
+  const { period, setPeriod, go, company, land } = useApp()
+  const [only, setOnly] = useState('1')
+  const umfang = { ...periodRange(period), locked_only: only === '1' }
+  const { data: d, error } = useLoad('buchungsliste.preview', umfang)
+  const { save, busy } = useExport()
+  const sichern = (format: string, art: string) => save(() => call('buchungsliste.export', { ...umfang, format }), art, `${d.period}, ${d.count} Zeilen`)
+  return <section className="card span">
+    <header className="card-head"><h2>Buchungen als Tabelle</h2><Tag>{land.name}, {land.waehrung}</Tag></header>
+    <p>Eine Zeile je Buchung mit Konto, Gegenkonto, Steuerschlüssel und Beleg. Du gibst die Datei selbst weiter, die App überträgt nichts.</p>
+    <p className="notice"><CircleAlert size={15} />Das ist ein eigenes Format, keines einer Kanzlei-Software. Bitte {land.worte.den_berater}, sich die Datei vorher anzusehen.</p>
+    <div className="filters"><Segmented label="Umfang" value={only} onChange={setOnly} options={[['1', 'Nur festgeschriebene'], ['', 'Alle Buchungen']]} /></div>
+    {!d ? <Loading error={error} /> : <>
+      {d.warnings.length > 0 && <ul className="warnings">{d.warnings.map((w: string) => <li key={w}><CircleAlert size={15} />{w}</li>)}</ul>}
+      {d.count ? <>
+        <div className="export-line"><div><b>{plural(d.count, 'Zeile', 'Zeilen')}</b><small>{d.period} · Summe {eur(d.sum)}</small><small className="mono">{d.file_name}</small>{d.checked && <small className="checked"><CircleCheck size={13} />Konto für Konto gegen das Journal gerechnet, keine Abweichung</small>}</div>
+          <div className="row"><Button icon={<FileDown size={16} />} busy={busy} disabled={!d.checked} onClick={() => sichern('csv', 'Buchungen CSV')}>CSV sichern</Button><Button kind="primary" icon={<FileDown size={16} />} busy={busy} disabled={!d.checked} onClick={() => sichern('xlsx', 'Buchungen Excel')}>Excel sichern</Button></div></div>
+        <div className="scroll-x"><table className="list compact"><thead><tr><th>Datum</th><th>Konto</th><th>S/H</th><th className="r">Betrag</th><th>Gegenkonto</th><th>Steuer</th><th>Beleg</th><th>Buchungstext</th><th /></tr></thead>
+          <tbody>{d.records.map((r: Json, i: number) => <tr key={i}><td className="num">{date(r.date)}</td><td className="num" title={r.account_name}>{r.account}</td><td>{r.side}</td><td className="r num">{money(r.amount)}</td><td className="num" title={r.counter_name}>{r.counter}</td><td title={r.tax_label}>{r.tax}</td><td>{r.reference}</td><td className="soft">{r.text}</td><td>{r.locked && <Lock size={12} aria-label="festgeschrieben" />}</td></tr>)}</tbody></table></div>
+        {d.count > d.records.length && <p className="soft">und {d.count - d.records.length} weitere</p>}
+      </> : <Empty title={only ? 'Nichts festgeschrieben in diesem Zeitraum' : 'Keine Buchungen in diesem Zeitraum'} action={<div className="row">{company.locked_until && only && <Button onClick={() => setPeriod({ mode: 'month', year: +company.locked_until.slice(0, 4), idx: +company.locked_until.slice(5, 7) - 1 })}>Letzten festen Monat zeigen</Button>}<Button onClick={() => go('journal', { lock: true })}>Zeitraum festschreiben</Button></div>}>{only ? 'Schreibe den Zeitraum fest oder wähle „Alle Buchungen“ für einen Probelauf.' : 'Wähle oben einen anderen Zeitraum.'}</Empty>}
+    </>}
+  </section>
+}
+
 export function Export() {
-  const { period, setPeriod, go, company } = useApp()
+  const { period, setPeriod, go, company, land, kann } = useApp()
   const [only, setOnly] = useState('1')
   const range = periodRange(period)
-  const { data: d, error } = useLoad('datev.preview', { ...range, locked_only: only === '1' })
+  const { data: d, error } = useLoad(kann('datev') ? 'datev.preview' : null, { ...range, locked_only: only === '1' })
   const { data: list } = useLoad<Json[]>('export.list')
   const { save, busy } = useExport()
-  const pdfs: [string, string][] = [['euer', 'Einnahmenüberschussrechnung'], ['bwa', 'BWA'], ['susa', 'Summen- und Saldenliste'], ['ustva', 'Umsatzsteuer-Vorschau'], ['zm', 'Zusammenfassende Meldung'], ['kasse', 'Kassenbuch'], ['op', 'Offene Posten'], ['journal', 'Journal']]
   return (
-    <Page title="Export" sub="Für deine Steuerberatung oder dein Archiv" actions={<PeriodPicker />}>
+    <Page title="Export" sub={`Für ${land.worte.den_berater} oder dein Archiv`} actions={<PeriodPicker />}>
       <div className="export-grid">
-        <section className="card span">
+        {kann('datev') && <section className="card span">
           <header className="card-head"><h2>DATEV-Buchungsstapel</h2><Tag><Unplug size={11} />DATEV noch nicht verbunden</Tag></header>
           <p>Du bekommst eine CSV-Datei, die deine Kanzlei importieren kann. Es wird nichts automatisch übertragen.</p>
           <Unchecked id="datev" />
@@ -95,8 +124,9 @@ export function Export() {
               {d.count > 60 && <p className="soft">und {d.count - 60} weitere</p>}
             </> : <Empty title={only ? 'Nichts festgeschrieben in diesem Zeitraum' : 'Keine Buchungen in diesem Zeitraum'} action={<div className="row">{company.locked_until && only && <Button onClick={() => setPeriod({ mode: 'month', year: +company.locked_until.slice(0, 4), idx: +company.locked_until.slice(5, 7) - 1 })}>Letzten festen Monat zeigen</Button>}<Button onClick={() => go('journal', { lock: true })}>Zeitraum festschreiben</Button></div>}>{only ? 'Schreibe den Zeitraum fest oder wähle „Alle Buchungen“ für einen Probelauf.' : 'Wähle oben einen anderen Zeitraum.'}</Empty>}
           </>}
-        </section>
-        <section className="card"><h2>Auswertungen als PDF</h2><ul className="pdfs">{pdfs.map(([id, l]) => <li key={id}><span>{l}</span><Button kind="ghost" icon={<Download size={14} />} busy={busy} onClick={() => save(() => call('report.pdf', { id, ...range }), 'PDF', l)}>PDF sichern</Button></li>)}</ul></section>
+        </section>}
+        {kann('buchungsliste') && <Buchungsliste />}
+        <section className="card"><h2>Auswertungen als PDF</h2><ul className="pdfs">{land.berichte.map(([id, , l]) => <li key={id}><span>{l}</span><Button kind="ghost" icon={<Download size={14} />} busy={busy} onClick={() => save(() => call('report.pdf', { id, ...range }), 'PDF', l)}>PDF sichern</Button></li>)}</ul></section>
         <section className="card"><h2>Bisherige Exporte</h2>{list?.length ? <ul className="recent">{list.map((x) => <li key={x.id}><span><b>{x.kind}</b> {x.name}</span><time>{dateTime(x.created)}</time></li>)}</ul> : <p className="soft">Noch nichts exportiert.</p>}</section>
       </div>
     </Page>

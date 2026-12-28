@@ -53,6 +53,7 @@ for name, _, ordner in sorted(pakete):
 
 tabelle = "| Paket | Version | Lizenz |\n|---|---|---|\n"
 aus = ["# Bibliotheken von Drittanbietern", "Diese Bibliotheken stecken in der App oder werden zum Bauen und Prüfen gebraucht. Die Liste umfasst alle Systeme, für die Rust-Pakete eingetragen sind.",
+       "## Schweizer Kontenrahmen", "Aufbau und Nummern der Schweizer Konten folgen dem [Schulkontenrahmen KMU](https://www.kmu.admin.ch/dam/de/sd-web/Q2HAXEngBfiW/schulkontenrahmen-kmu.pdf) von Mattle, Helbling und Pfaff. Hauptwerk: Helbling, Schweizer Kontenrahmen KMU, 2. Auflage 2023, ISBN 978-3-286-51076-0. Die Bezeichnungen in der App sind eigene Kurzformen, die Auswahl der Konten ist gekürzt und um übliche Konten ergänzt.",
        "## Rust", tabelle + "\n".join(f"| {'[' + p['name'] + '](' + p['repository'] + ')' if p.get('repository') else p['name']} | {p['version']} | {p['license']} |" for p in rust),
        "## Oberfläche", tabelle + "\n".join(f"| {n} | {p['version']} | {p['license']} |" for n, p in sorted(npm.items())),
        "## Ohne eigene Lizenzdatei im Paket", ", ".join(ohne) + ". Es gilt die oben genannte Lizenz, der Text steht im verlinkten Projekt.",

@@ -16,6 +16,7 @@ mod erweiterung;
 mod links;
 mod mcp;
 mod netz;
+mod region;
 mod tresor;
 mod update;
 #[cfg(target_os = "macos")]
@@ -35,6 +36,8 @@ struct Args {
     script: Option<PathBuf>,
     /// Prüfungen ohne Demo-Firma, also so, wie ein neuer Nutzer die App sieht
     fresh: bool,
+    /// Region statt der des Rechners. Zählt nur in Prüfungen, damit sie überall dasselbe ergeben.
+    region: String,
 }
 
 impl Args {
@@ -72,6 +75,7 @@ fn parse_args() -> Args {
             "--size" => a.size = it.next().and_then(|s| s.split_once('x').and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?)))),
             "--script" if cfg!(debug_assertions) => a.script = it.next().map(PathBuf::from),
             "--fresh" => a.fresh = true,
+            "--region" => a.region = it.next().unwrap_or_default(),
             _ => {}
         }
     }
@@ -120,7 +124,8 @@ async fn init(h: tauri::AppHandle) -> Result<(), String> {
                     watch_crashes(dir.clone());
                     Some(dir.join("buchhaltungspro.sqlite"))
                 };
-                let app = App::open(path.as_deref(), Box::new(bp_recognition::SystemRecognizer))?;
+                let region = if sh.pruefung() { sh.args.region.clone() } else { region::lesen() };
+                let app = App::open(path.as_deref(), Box::new(bp_recognition::SystemRecognizer))?.mit_region(&region);
                 if sh.args.screenshot.is_some() && !sh.args.fresh {
                     app.seed_if_empty()?;
                 }

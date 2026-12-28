@@ -84,6 +84,7 @@ fn quote(s: &str) -> String {
 }
 
 pub fn build(c: &Connection, co: &Company, from: &str, to: &str, locked_only: bool) -> Res<Batch> {
+    co.land.braucht("datev")?;
     if !db::valid_date(from) || !db::valid_date(to) || from > to {
         return Err("Bitte einen gültigen Zeitraum wählen.".into());
     }

@@ -273,10 +273,10 @@ fn import_rec(c: &Connection, co: &Company, rec: &dyn Recognizer, r: &Rec) -> Re
     d["id"].as_i64().ok_or_else(|| "Demo-Beleg fehlt.".into())
 }
 
-fn book_open(c: &Connection, co: &Company, until: &str) -> Res<()> {
+pub(crate) fn book_open(c: &Connection, co: &Company, until: &str) -> Res<()> {
     for t in rows(c, "SELECT id FROM transactions WHERE company_id=? AND status='offen' AND date<=?", params![co.id, until])? {
         let tx = matching::load(c, co, t["id"].as_i64().unwrap_or(0))?;
-        if let Some(sg) = suggest::suggest_bank(c, co, &tx.name, &tx.iban, &tx.purpose, tx.amount)? {
+        if let Some(sg) = suggest::suggest_bank(c, co, &tx.name, &tx.iban, &tx.purpose, tx.amount, &tx.date)? {
             matching::book(c, co, &tx, &sg.positions, "")?;
         }
     }

@@ -1,7 +1,7 @@
 import { ArrowRight, Check, CircleAlert, Download, FileCheck2, FileText, Lightbulb, Minus, Plus, QrCode, RefreshCw, RotateCcw, Split as SplitIcon, Trash2, Undo2, ZoomIn, ZoomOut } from 'lucide-react'
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react'
 import { errText, useAction, useApp, type Account } from '../app'
-import { addDays, date, dateTime, eur, money, plural, today } from '../fmt'
+import { addDays, date, dateTime, eur, money, plural, satz, spalte, today } from '../fmt'
 import { call, reveal, saveFile, SHOW_FILE, type Json } from '../host'
 import { AccountPicker, Amount, Button, DateInput, Field, HelpButton, IconButton, Loading, MoneyInput, Segmented, Select, Tag, TaxSelect, TextInput, useIncoming } from '../ui'
 import { GiroDialog } from './Pay'
@@ -75,11 +75,15 @@ export function Preview({ doc, active }: { doc: Json; active: string }) {
   )
 }
 
+/** Länder zur Auswahl für den Lieferanten. Die drei Buchungsländer stehen vorn. */
+const STAATEN = ['BE', 'BG', 'CZ', 'DK', 'EE', 'ES', 'FI', 'FR', 'GB', 'GR', 'HR', 'HU', 'IE', 'IT', 'LI', 'LT', 'LU', 'LV', 'MT', 'NL', 'NO', 'PL', 'PT', 'RO', 'SE', 'SI', 'SK', 'TR', 'US', 'CN', 'JP', 'CA', 'AU']
+const staat = new Intl.DisplayNames(['de'], { type: 'region' })
+
 export interface DocHandle { confirm: () => Promise<boolean>; discard: () => void }
 
 /** Felder, Buchungsvorschlag und Aktionen eines Belegs */
 export const DocForm = forwardRef<DocHandle, { doc: Json; onChange: (d: Json) => void; onField: (k: string) => void; onDone?: (r: Json) => void }>(function DocForm({ doc, onChange, onField, onDone }, ref) {
-  const { toast, bump, ask, company, taxes, go } = useApp()
+  const { toast, bump, ask, company, taxes, land, laender, kann, waehrungen, go } = useApp()
   const { run, busy } = useAction()
   const pending = useRef<Promise<unknown>>(Promise.resolve())
   const editable = doc.status === 'neu'
@@ -135,13 +139,23 @@ export const DocForm = forwardRef<DocHandle, { doc: Json; onChange: (d: Json) =>
   const on = (k: string) => ({ onFocus: () => { setFocus(k); onField(k) }, onBlur: () => { setFocus(''); onField('') }, disabled: !editable })
   const year = +(doc.doc_date?.slice(0, 4) || new Date().getFullYear())
 
+  // Nach dem Land des Lieferanten fragt die App, wo der Beleg fremde Steuer ausweist. Die Frage bleibt stehen, damit sich die Antwort ändern lässt.
+  const [herkunft, setHerkunft] = useState(0)
+  if (doc.fremde_steuer && herkunft !== doc.id) setHerkunft(doc.id)
+  const fragtLand = incoming && (herkunft === doc.id || !!land.hinweis)
+  const fragtWaehrung = !!doc.currency || (!!land.hinweis && editable)
+  // Nur Sätze, die am Tag der Leistung gelten
+  const tag = doc.service_date || doc.doc_date || today()
+  const saetze = land.saetze.filter((s) => taxes.some((t) => t.kind === 'input' && t.rate === s && (!t.ab || tag >= t.ab) && (!t.bis || tag <= t.bis))).map(String)
+  const steuerAus = (brutto: number, s: string) => { const z = Math.round(+s * 10); return Math.round((brutto * z) / (1000 + z)) }
+
   const pos: Json[] = doc.positions ?? []
   const setPos = (p: Json[]) => patch({ positions: p })
   const change = (i: number, x: Json) => setPos(pos.map((p, n) => (n === i ? { ...p, ...x } : p)))
   const pick = (i: number, a: Account) => {
     const cur = taxes.find((t) => t.code === pos[i].tax)
     // Steuersatz des Belegs behalten, nur die Richtung an das Konto anpassen
-    change(i, { account: a.no, tax: a.auto || (cur ? cur.code : a.usual) })
+    change(i, { account: a.no, tax: a.auto || (cur ? cur.code : a.start) })
   }
   const split = () => {
     const last = pos[pos.length - 1]
@@ -192,21 +206,24 @@ export const DocForm = forwardRef<DocHandle, { doc: Json; onChange: (d: Json) =>
             <Tag tone={doc.status === 'gebucht' ? 'green' : 'grey'}>{{ gebucht: doc.entry_locked ? 'Gebucht und festgeschrieben' : 'Gebucht', storniert: 'Storniert', verworfen: 'Verworfen' }[doc.status as string]}</Tag>
             {doc.status === 'gebucht' && (doc.open ? <Tag tone="amber">{eur(doc.open)} offen</Tag> : <Tag tone="green">Bezahlt</Tag>)}
             {doc.invoice_id && <Button kind="ghost" onClick={() => go('invoice', { id: doc.invoice_id })}>Zur Rechnung</Button>}
-            {doc.status === 'gebucht' && incoming && doc.open > 0 && (doc.iban || doc.contact_id) && <Button kind="ghost" icon={<QrCode size={14} />} onClick={() => setGiro(true)}>Bezahlen</Button>}
+            {kann('giro') && doc.status === 'gebucht' && incoming && doc.open > 0 && (doc.iban || doc.contact_id) && <Button kind="ghost" icon={<QrCode size={14} />} onClick={() => setGiro(true)}>Bezahlen</Button>}
           </div>
         )}
         <div className="grid2">
           <Field wide label={incoming ? 'Lieferant' : 'Kunde'} warn={low('partner')} hint={hint('partner')}>{(id) => <TextInput id={id} value={doc.partner} onCommit={(v) => patch({ partner: v.trim() })} {...on('partner')} />}</Field>
-          <Field label="Rechnungsnummer" warn={low('number') && doc.gross > 25000} hint={hint('number')}>{(id) => <TextInput id={id} value={doc.number} onCommit={(v) => patch({ number: v.trim() })} {...on('number')} />}</Field>
+          <Field label="Rechnungsnummer" warn={low('number') && doc.gross > land.kleinbetrag} hint={hint('number')}>{(id) => <TextInput id={id} value={doc.number} onCommit={(v) => patch({ number: v.trim() })} {...on('number')} />}</Field>
           <Field label="Rechnungsdatum" warn={low('doc_date')} hint={hint('doc_date')}>{(id) => <DateInput id={id} value={doc.doc_date} onCommit={(v) => patch({ doc_date: v })} {...on('doc_date')} />}</Field>
           <Field label="Leistungsdatum" hint={hint('service_date')}>{(id) => <DateInput id={id} value={doc.service_date ?? ''} year={year} onCommit={(v) => patch({ service_date: v })} {...on('service_date')} />}</Field>
           <Field label="Fällig am" hint={hint('due_date')}>{(id) => <DateInput id={id} value={doc.due_date} year={year} onCommit={(v) => patch({ due_date: v })} {...on('due_date')} />}</Field>
-          <Field label="Betrag brutto" warn={low('gross')} hint={hint('gross')}>{(id) => <MoneyInput id={id} value={doc.gross} onCommit={(v) => patch({ gross: v })} {...on('gross')} />}</Field>
+          {fragtLand && <Field label="Land des Lieferanten" warn={editable && doc.origin === '?'}>{(id) => <Select id={id} value={doc.origin} options={[...(['', '?'].includes(doc.origin) ? [[doc.origin, doc.origin ? 'bitte wählen' : 'nicht erkannt'] as [string, string]] : []), ...laender.map((l): [string, string] => [l.id, l.name]), ...[...new Set([...STAATEN, doc.origin])].filter((s) => /^[A-Z]{2}$/.test(s) && !laender.some((l) => l.id === s)).map((s): [string, string] => [s, staat.of(s) ?? s]).sort((a, b) => a[1].localeCompare(b[1], 'de'))]} onChange={(v) => patch({ origin: v })} disabled={!editable} />}</Field>}
+          {fragtWaehrung && <Field label="Währung auf dem Beleg" warn={editable && doc.currency === '?'} hint={doc.currency && doc.original_gross ? `Auf dem Beleg: ${doc.currency === '?' ? '' : `${doc.currency} `}${money(doc.original_gross)}${doc.kurs ? `. Daraus ergibt sich ${doc.kurs}.` : ''}` : undefined}>{(id) => <Select id={id} value={doc.currency || land.waehrung} options={[...(doc.currency === '?' ? [['?', 'bitte wählen'] as [string, string]] : []), ...waehrungen.map((w): [string, string] => [w, w])]} onChange={(v) => patch({ currency: v })} disabled={!editable} />}</Field>}
+          <Field label={doc.currency ? `Betrag brutto in ${land.waehrung}` : 'Betrag brutto'} warn={doc.currency ? editable && !doc.amount_ok : low('gross')} hint={hint('gross')}>{(id) => <MoneyInput id={id} value={doc.gross} onCommit={(v) => patch({ gross: v })} {...on('gross')} />}</Field>
           <Field label="Steuersatz" warn={low('tax_rate')} hint={hint('tax_rate')}>{(id) => (
-            <Select id={id} value={doc.tax_rate} options={[...(['19', '7', '0'].includes(doc.tax_rate) ? [] : [[doc.tax_rate, doc.tax_rate ? doc.tax_rate.split('+').map((r: string) => `${r} %`).join(' und ') : 'bitte wählen'] as [string, string]]), ['19', '19 %'], ['7', '7 %'], ['0', 'Keine Steuer']]}
-              onChange={(v) => patch({ tax_rate: v, tax_amount: v.includes('+') ? doc.tax_amount : Math.round((doc.gross * +v) / (100 + +v)), reset_positions: true })} {...on('tax_rate')} />
+            <Select id={id} value={doc.tax_rate} options={[...([...saetze, '0'].includes(doc.tax_rate) ? [] : [[doc.tax_rate, doc.tax_rate ? doc.tax_rate.split('+').map((r: string) => `${satz(r)} %`).join(' und ') : 'bitte wählen'] as [string, string]]), ...saetze.map((s): [string, string] => [s, `${satz(s)} %`]), ['0', 'Keine Steuer']]}
+              onChange={(v) => patch({ tax_rate: v, tax_amount: v.includes('+') ? doc.tax_amount : steuerAus(doc.gross, v), reset_positions: true })} {...on('tax_rate')} />
           )}</Field>
           <Field wide label="Zahlungsweg">{(id) => <Select id={id} value={doc.paid_by} options={[['offen', 'Bankkonto, Zahlung folgt mit dem Auszug'], ['kasse', 'bar aus der Kasse bezahlt'], ['privat', 'privat ausgelegt']]} onChange={(v) => patch({ paid_by: v })} {...on('paid_by')} />}</Field>
+          {kann('qrrechnung') && incoming && doc.status !== 'verworfen' && <Field wide label="Zahlungsreferenz" hint={focus === 'pay_ref' ? 'QR-Referenz mit 27 Ziffern oder Referenz mit RF am Anfang. Steht auf der QR-Rechnung.' : undefined}>{(id) => <TextInput key={doc.pay_ref} id={id} value={doc.pay_ref} onCommit={(v) => patch({ pay_ref: v })} {...on('pay_ref')} disabled={false} />}</Field>}
           {editable && <Field wide label="Belegart">{() => (
             <Segmented label="Belegart" value={doc.direction} options={[['eingang', 'Eingangsbeleg'], ['ausgang', 'Ausgangsrechnung']]} onChange={(v) => { if (doc.direction !== v) patch({ direction: v, reset_positions: true }) }} />
           )}</Field>}
@@ -233,7 +250,7 @@ export const DocForm = forwardRef<DocHandle, { doc: Json; onChange: (d: Json) =>
               {sum !== doc.gross && <span className="neg">Rest {eur(doc.gross - sum)}</span>}</div>}
           </div>
           {doc.lines && (
-            <table className="booking"><thead><tr><th>Buchungssatz</th><th className="r">Soll</th><th className="r">Haben</th></tr></thead>
+            <table className="booking"><thead><tr><th>Buchungssatz</th><th className="r">{spalte('Soll')}</th><th className="r">{spalte('Haben')}</th></tr></thead>
               <tbody>{doc.lines.map((l: Json, i: number) => <tr key={i}><td><b>{l.account}</b> {l.name}</td><td className="r num">{l.debit ? money(l.debit) : ''}</td><td className="r num">{l.credit ? money(l.credit) : ''}</td></tr>)}</tbody></table>
           )}
         </section>

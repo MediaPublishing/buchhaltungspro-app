@@ -1,5 +1,7 @@
 //! Auswahl gängiger Konten aus SKR03 und SKR04. Jede Zeile hat einen Schlüssel ("role"),
 //! über den Vorschläge, Regeln und Auswertungen unabhängig vom Kontenrahmen arbeiten.
+//! Die Kontenrahmen für Österreich und die Schweiz stehen unter land/ und benutzen dieselben Schlüssel.
+use crate::land::Land;
 
 pub struct Acc {
     pub key: &'static str,
@@ -12,15 +14,34 @@ pub struct Acc {
     pub auto: &'static str,
     /// üblicher Steuerschlüssel als Vorbelegung
     pub usual: &'static str,
+    /// Zeile der Einnahmenüberschussrechnung, in Österreich die Kennzahl der E1a, in der Schweiz die Zeile der Erfolgsrechnung
     pub euer: &'static str,
     pub bwa: &'static str,
+    /// Nur für diese Rechtsformen: E für Einzelunternehmen und Personengesellschaften, J für juristische Personen, leer für alle
+    pub form: &'static str,
 }
 
 const fn a(
     key: &'static str, skr03: &'static str, skr04: &'static str, name: &'static str, kind: &'static str,
     auto: &'static str, usual: &'static str, euer: &'static str, bwa: &'static str,
 ) -> Acc {
-    Acc { key, name, skr03, skr04, kind, auto, usual, euer, bwa }
+    Acc { key, name, skr03, skr04, kind, auto, usual, euer, bwa, form: "" }
+}
+
+/// Konto in einem Land mit nur einem Kontenrahmen
+#[allow(clippy::too_many_arguments)]
+pub(crate) const fn k(
+    key: &'static str, no: &'static str, name: &'static str, kind: &'static str,
+    auto: &'static str, usual: &'static str, zeile: &'static str, bwa: &'static str,
+) -> Acc {
+    a(key, no, no, name, kind, auto, usual, zeile, bwa)
+}
+
+impl Acc {
+    pub(crate) const fn nur(mut self, form: &'static str) -> Acc {
+        self.form = form;
+        self
+    }
 }
 
 pub const ACCOUNTS: &[Acc] = &[
@@ -157,13 +178,9 @@ pub const ACCOUNTS: &[Acc] = &[
     a("zinsen", "2100", "7300", "Zinsen und ähnliche Aufwendungen", "aufwand", "", "OHNE", "A_ZINS", "zinsaufwand"),
 ];
 
-pub fn by_key(key: &str) -> &'static Acc {
-    ACCOUNTS.iter().find(|a| a.key == key).unwrap_or_else(|| panic!("Konto-Schlüssel fehlt: {key}"))
-}
-
 /// Das Konto, das einen Steuerschlüssel fest mitbringt
 pub fn by_auto(code: &str) -> Option<&'static Acc> {
-    ACCOUNTS.iter().find(|a| a.auto == code)
+    crate::land::ALLE.iter().flat_map(|l| l.regeln().konten).find(|a| !code.is_empty() && a.auto == code)
 }
 
 /// Konto für denselben Vorgang ohne Vorsteuerabzug und zurück
@@ -179,9 +196,9 @@ pub fn with_deduction(key: &str) -> &str {
     WITHOUT.iter().find(|p| p.1 == key && p.1 != "wareneingang").map_or(key, |p| p.0)
 }
 
+/// Nummer zu einem Schlüssel. Der Kontenrahmen bestimmt das Land.
 pub fn no(chart: &str, key: &str) -> &'static str {
-    let a = by_key(key);
-    if chart == "SKR04" { a.skr04 } else { a.skr03 }
+    Land::vom_rahmen(chart).konto(chart, key, "E").unwrap_or_else(|| panic!("Konto-Schlüssel fehlt: {key}"))
 }
 
 /// Zeilen der Einnahmenüberschussrechnung in Anzeigereihenfolge.
@@ -235,7 +252,7 @@ mod tests {
         for t in crate::tax::TAX_CODES {
             for k in [t.in_key, t.out_key] {
                 if !k.is_empty() {
-                    by_key(k);
+                    no("SKR03", k);
                 }
             }
         }

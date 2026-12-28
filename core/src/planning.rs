@@ -20,6 +20,8 @@ pub fn vat_period(kind: &str, day: &str) -> (String, String) {
             let q = (m - 1) / 3 * 3 + 1;
             (format!("{y}-{q:02}-01"), db::month_end(&format!("{y}-{:02}", q + 2)))
         }
+        "halbjahr" if m <= 6 => (format!("{y}-01-01"), format!("{y}-06-30")),
+        "halbjahr" => (format!("{y}-07-01"), format!("{y}-12-31")),
         "jahr" => (format!("{y}-01-01"), format!("{y}-12-31")),
         _ => (format!("{y}-{m:02}-01"), db::month_end(&day[..7])),
     }
@@ -27,15 +29,15 @@ pub fn vat_period(kind: &str, day: &str) -> (String, String) {
 
 /// Umsatzsteuer, die für abgeschlossene Zeiträume und den laufenden noch zu zahlen ist
 fn vat_events(c: &Connection, co: &Company, today: &str) -> Res<Vec<Value>> {
-    let kind = db::text(c, "SELECT vat_period FROM companies WHERE id=?", params![co.id])?;
+    let kind = co.vat_period.as_str();
     if kind == "jahr" {
         return Ok(vec![]);
     }
     let mut out = vec![];
-    let (now_from, now_to) = vat_period(&kind, today);
-    let (old_from, old_to) = vat_period(&kind, &db::add_days(&now_from, -1));
+    let (now_from, now_to) = vat_period(kind, today);
+    let (old_from, old_to) = vat_period(kind, &db::add_days(&now_from, -1));
     for (from, to, open) in [(old_from, old_to, false), (now_from, now_to, true)] {
-        let r = reports::ustva(c, co, &from, &to)?;
+        let r = reports::steuer(c, co, &from, &to)?;
         let (due, day) = (r.meta["due"].as_i64().unwrap_or(0), r.meta["deadline"].as_str().unwrap_or("").to_string());
         if due == 0 || day.as_str() < today || r.meta["needed"] != true {
             continue;
@@ -45,7 +47,7 @@ fn vat_events(c: &Connection, co: &Company, today: &str) -> Res<Vec<Value>> {
         if !open && due > 0 && paid >= due - 100 {
             continue;
         }
-        out.push(event(&day, "steuer", format!("Umsatzsteuer {} bis {}{}", de(&from), de(&to), if open { ", bisheriger Stand" } else { "" }), -due, false, None));
+        out.push(event(&day, "steuer", format!("{} {} bis {}{}", co.regeln().worte.steuer, de(&from), de(&to), if open { ", bisheriger Stand" } else { "" }), -due, false, None));
     }
     Ok(out)
 }
@@ -55,9 +57,9 @@ fn reserve(c: &Connection, co: &Company, today: &str) -> Res<Value> {
     let year = &today[..4];
     let (from, to) = (format!("{year}-01-01"), format!("{year}-12-31"));
     let (pct, form) = (int(c, "SELECT tax_reserve FROM companies WHERE id=?", params![co.id])?, db::text(c, "SELECT legal_form FROM companies WHERE id=?", params![co.id])?);
-    // Kapitalgesellschaften bilanzieren, alle anderen zeigt die Übersicht nach Zahlungen (EÜR)
+    // Kapitalgesellschaften bilanzieren, für alle anderen zählt die Ergebnisrechnung des Landes
     let accrual = ["GmbH", "UG", "AG"].iter().any(|f| form.starts_with(f));
-    let profit = if accrual { reports::result_of(&reports::bwa_groups(c, co, &from, today)?) } else { reports::euer(c, co, &from, today)?.meta["profit"].as_i64().unwrap_or(0) };
+    let profit = if accrual { reports::result_of(&reports::bwa_groups(c, co, &from, today)?) } else { reports::ergebnis(c, co, &from, today)?.meta["profit"].as_i64().unwrap_or(0) };
     let paid = int(c, "SELECT SUM(l.debit-l.credit) FROM lines l JOIN entries e ON e.id=l.entry_id WHERE e.company_id=? AND l.account=? AND e.date BETWEEN ? AND ?", params![co.id, co.acc("privatsteuern"), from, to])?;
     let want = money::div_round(profit.max(0) as i128 * pct as i128, 100);
     Ok(json!({ "profit": profit, "percent": pct, "target": want, "paid": paid, "amount": (want - paid.max(0)).max(0) }))
@@ -122,7 +124,7 @@ pub fn forecast(c: &Connection, co: &Company, months: i64) -> Res<Value> {
     let vat: Cents = ev.iter().filter(|e| e["kind"] == "steuer").filter_map(|e| e["amount"].as_i64()).map(|a| (-a).max(0)).sum();
     let soon = db::add_days(&today, 30);
     let bills: Cents = ev.iter().filter(|e| e["kind"] == "lieferant" && e["date"].as_str().unwrap_or("") <= soon.as_str()).filter_map(|e| e["amount"].as_i64()).map(|a| -a).sum();
-    let mut notes = vec!["Enthalten sind nur bekannte Posten: offene Rechnungen, wiederkehrende Rechnungen, geplante Posten und die Umsatzsteuer. Neue Umsätze schätzt die App nicht.".to_string()];
+    let mut notes = vec![format!("Enthalten sind nur bekannte Posten: offene Rechnungen, wiederkehrende Rechnungen, geplante Posten und die {}. Neue Umsätze schätzt die App nicht.", co.regeln().worte.steuer)];
     if let Some(old) = banks.iter().filter_map(|b| b["last_date"].as_str()).min().filter(|d| db::days_between(d, &today) > 7) {
         notes.push(format!("Der älteste Kontostand ist vom {}. Lies den aktuellen Auszug ein, dann stimmt der Startwert.", de(old)));
     }
@@ -156,7 +158,7 @@ pub fn save_item(c: &Connection, co: &Company, p: &Value) -> Res<i64> {
             c.last_insert_rowid()
         }
     };
-    audit(c, co.id, "gespeichert", "planung", id, &format!("Geplanter Posten „{label}“ über {} €", money::fmt(amount)), Value::Null)?;
+    audit(c, co.id, "gespeichert", "planung", id, &format!("Geplanter Posten „{label}“ über {}", co.geld(amount)), Value::Null)?;
     Ok(id)
 }
 
@@ -171,5 +173,7 @@ mod tests {
     fn zeitraeume() {
         assert_eq!(vat_period("monat", "2028-02-10"), ("2028-02-01".into(), "2028-02-29".into()));
         assert_eq!(vat_period("quartal", "2026-12-24"), ("2026-10-01".into(), "2026-12-31".into()));
+        assert_eq!(vat_period("halbjahr", "2026-06-30"), ("2026-01-01".into(), "2026-06-30".into()));
+        assert_eq!(vat_period("halbjahr", "2026-07-01"), ("2026-07-01".into(), "2026-12-31".into()));
     }
 }

@@ -10,10 +10,10 @@ use windows::{
     Globalization::Language,
     Graphics::Imaging::{BitmapAlphaMode, BitmapDecoder, BitmapEncoder, BitmapInterpolationMode, BitmapPixelFormat, BitmapTransform, ColorManagementMode, ExifOrientationMode, SoftwareBitmap},
     Media::Ocr::OcrEngine,
-    Storage::Streams::{DataReader, DataWriter, InMemoryRandomAccessStream},
+    Storage::Streams::{Buffer, DataReader, DataWriter, InMemoryRandomAccessStream},
 };
 
-const WIDTH: f64 = 1400.0;
+const WIDTH: u32 = 1400;
 
 /// Der Systemtext kommt in der Sprache von Windows und hilft niemandem. Nur die Entwicklungsfassung zeigt ihn.
 fn say(what: &'static str) -> impl Fn(windows::core::Error) -> String {
@@ -103,6 +103,50 @@ fn jpeg(img: &SoftwareBitmap) -> windows::core::Result<Vec<u8>> {
     content(&s)
 }
 
+/// Eine PDF-Seite als PNG in der gewünschten Breite
+fn render(doc: &PdfDocument, i: usize, width: u32) -> windows::core::Result<(InMemoryRandomAccessStream, BitmapDecoder)> {
+    let page = doc.GetPage(i as u32)?;
+    let size = page.Size()?;
+    let o = PdfPageRenderOptions::new()?;
+    o.SetDestinationWidth(width)?;
+    o.SetDestinationHeight((size.Height as f64 * width as f64 / (size.Width as f64).max(1.0)).round().clamp(1.0, 8000.0) as u32)?;
+    let s = InMemoryRandomAccessStream::new()?;
+    page.RenderWithOptionsToStreamAsync(&s, &o)?.join()?;
+    s.Seek(0)?;
+    let d = BitmapDecoder::CreateAsync(&s)?.join()?;
+    Ok((s, d))
+}
+
+/// QR-Codes eines Bildes. Das Bild liegt als Blau, Grün, Rot, Deckkraft vor.
+fn scan(img: &SoftwareBitmap) -> windows::core::Result<Vec<String>> {
+    let (w, h) = (img.PixelWidth()? as usize, img.PixelHeight()? as usize);
+    let b = Buffer::Create((w * h * 4) as u32)?;
+    img.CopyToBuffer(&b)?;
+    let mut px = vec![0; b.Length()? as usize];
+    DataReader::FromBuffer(&b)?.ReadBytes(&mut px)?;
+    let grey: Vec<u8> = px.chunks_exact(4).map(|p| ((p[0] as u32 * 29 + p[1] as u32 * 150 + p[2] as u32 * 77) >> 8) as u8).collect();
+    Ok(crate::qr(w, h, &grey))
+}
+
+pub fn codes(bytes: &[u8], pdf: bool) -> windows::core::Result<Vec<String>> {
+    let s = stream(bytes)?;
+    let mut out = vec![];
+    if pdf {
+        let doc = PdfDocument::LoadFromStreamAsync(&s)?.join()?;
+        for i in 0..(doc.PageCount()? as usize).min(MAX_PAGES) {
+            let (_png, dec) = render(&doc, i, crate::CODE_WIDTH)?;
+            out.extend(scan(&frame(&dec, 0, 8000.0)?)?);
+        }
+    } else {
+        let dec = BitmapDecoder::CreateAsync(&s)?.join()?;
+        let count = if bytes.starts_with(b"II*") || bytes.starts_with(b"MM\0") { dec.FrameCount()? as usize } else { 1 };
+        for i in 0..count.min(MAX_PAGES) {
+            out.extend(scan(&frame(&dec, i as u32, 2400.0)?)?);
+        }
+    }
+    Ok(out)
+}
+
 pub fn pdf(bytes: &[u8]) -> Res<Analysis> {
     const ENCRYPTED: i32 = 0x8007052Bu32 as i32; // ERROR_WRONG_PASSWORD
     let doc = stream(bytes).and_then(|s| PdfDocument::LoadFromStreamAsync(&s)?.join()).map_err(|e| if e.code().0 == ENCRYPTED { "Das PDF ist leer oder mit einem Passwort geschützt.".to_string() } else { "Das PDF ist beschädigt.".to_string() })?;
@@ -113,19 +157,7 @@ pub fn pdf(bytes: &[u8]) -> Res<Analysis> {
     let text = PdfText::open(bytes);
     let (mut pages, mut lines, mut scanned, mut unread) = (vec![], vec![], false, String::new());
     for i in 0..count.min(MAX_PAGES) {
-        let render = || -> windows::core::Result<(InMemoryRandomAccessStream, BitmapDecoder)> {
-            let page = doc.GetPage(i as u32)?;
-            let size = page.Size()?;
-            let o = PdfPageRenderOptions::new()?;
-            o.SetDestinationWidth(WIDTH as u32)?;
-            o.SetDestinationHeight((size.Height as f64 * WIDTH / (size.Width as f64).max(1.0)).round().clamp(1.0, 8000.0) as u32)?;
-            let s = InMemoryRandomAccessStream::new()?;
-            page.RenderWithOptionsToStreamAsync(&s, &o)?.join()?;
-            s.Seek(0)?;
-            let d = BitmapDecoder::CreateAsync(&s)?.join()?;
-            Ok((s, d))
-        };
-        let (s, dec) = render().map_err(say("Die Vorschau ließ sich nicht erzeugen."))?;
+        let (s, dec) = render(&doc, i, WIDTH).map_err(say("Die Vorschau ließ sich nicht erzeugen."))?;
         let mut l = text.as_ref().map(|t| t.page(i)).unwrap_or_default();
         // Gescannte Seiten haben keinen brauchbaren Text
         if l.iter().map(|x| x.text.len()).sum::<usize>() < 20 {
@@ -138,7 +170,7 @@ pub fn pdf(bytes: &[u8]) -> Res<Analysis> {
         let image = || Ok(PageImage { mime: "image/png".into(), width: dec.PixelWidth()?, height: dec.PixelHeight()?, bytes: content(&s)? });
         pages.push(image().map_err(say("Die Vorschau ließ sich nicht erzeugen."))?);
     }
-    Ok(Analysis { pages, page_count: count, lines, method: if scanned { "Texterkennung (Scan)" } else { "PDF-Text" }.into(), unread })
+    Ok(Analysis { pages, page_count: count, lines, method: if scanned { "Texterkennung (Scan)" } else { "PDF-Text" }.into(), unread, codes: vec![] })
 }
 
 pub fn photo(bytes: &[u8]) -> Res<Analysis> {
@@ -156,5 +188,5 @@ pub fn photo(bytes: &[u8]) -> Res<Analysis> {
         let image = || Ok(PageImage { mime: "image/jpeg".into(), width: img.PixelWidth()? as u32, height: img.PixelHeight()? as u32, bytes: jpeg(&img)? });
         pages.push(image().map_err(say("Die Vorschau ließ sich nicht erzeugen."))?);
     }
-    Ok(Analysis { pages, page_count: count, lines, method: "Texterkennung (Foto)".into(), unread })
+    Ok(Analysis { pages, page_count: count, lines, method: "Texterkennung (Foto)".into(), unread, codes: vec![] })
 }

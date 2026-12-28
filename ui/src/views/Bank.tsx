@@ -1,6 +1,6 @@
 import { Check, CheckCheck, CreditCard, FileUp, Link2, ListChecks, Pencil, Plus, Search, Send, Undo2, Unplug } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { errText, isTyping, useAction, useApp, useKeys, useLoad } from '../app'
+import { banking, errText, isTyping, useAction, useApp, useKeys, useLoad } from '../app'
 import { addDays, date, eur, iban, money, plural, today } from '../fmt'
 import { call, mod, toB64, type Json } from '../host'
 import { AccountPicker, Amount, Button, DateInput, Empty, Field, IconButton, Loading, Modal, MoneyInput, Page, rowProps, SearchInput, Segmented, Select, Tag, TaxSelect, TextInput } from '../ui'
@@ -26,7 +26,7 @@ export function BankDialog({ bank, onClose, onSaved }: { bank?: Json; onClose: (
 const COLS: [string, string][] = [['date', 'Datum'], ['amount', 'Betrag'], ['name', 'Name'], ['purpose', 'Verwendungszweck'], ['iban', 'IBAN'], ['debit', 'Soll-Spalte'], ['credit', 'Haben-Spalte'], ['sign', 'S/H-Kennzeichen']]
 
 export function ImportDialog({ file, onClose }: { file?: File; onClose: () => void }) {
-  const { bump, toast, go } = useApp()
+  const { bump, toast, go, land } = useApp()
   const { run, busy } = useAction()
   const { data: banks } = useLoad<Json[]>('bank.list')
   const [name, setName] = useState('')
@@ -58,7 +58,7 @@ export function ImportDialog({ file, onClose }: { file?: File; onClose: () => vo
       <input ref={input} type="file" hidden accept=".csv,.xml,.txt,.camt" onChange={(e) => { const f = e.target.files?.[0]; if (f) read(f); e.target.value = '' }} />
       {error && <p className="notice bad">{error}</p>}
       {!pv ? (
-        <div className="dropzone small"><Empty icon={<FileUp size={28} />} title="CSV oder CAMT.053" action={<Button kind="primary" onClick={() => input.current?.click()}>Datei wählen</Button>}>Beides lädst du im Online-Banking deiner Bank herunter. Du kannst die Datei auch direkt ins Fenster ziehen.</Empty></div>
+        <div className="dropzone small"><Empty icon={<FileUp size={28} />} title="CSV oder CAMT.053" action={<Button kind="primary" onClick={() => input.current?.click()}>Datei wählen</Button>}>Beides lädst du im {banking(land)} deiner Bank herunter. Du kannst die Datei auch direkt ins Fenster ziehen.</Empty></div>
       ) : <>
         <div className="grid2">
           <Field label="Datei">{() => <div className="static"><b>{name}</b> <Tag>{pv.format}</Tag></div>}</Field>
@@ -78,7 +78,7 @@ export function ImportDialog({ file, onClose }: { file?: File; onClose: () => vo
 }
 
 export function Bank() {
-  const { go, openImport, bump, toast, ask, company, params } = useApp()
+  const { go, openImport, bump, toast, ask, company, params, kann } = useApp()
   const { run } = useAction()
   const { data: banks, error } = useLoad<Json[]>('bank.list')
   const [bank, setBank] = useState(0)
@@ -93,7 +93,7 @@ export function Bank() {
     if (d) { const r = await run(() => call('tx.reset', { id: t.id, date: d }).then(() => true)); if (r) { bump(); toast('Zuordnung gelöst. Die Zahlung liegt wieder bei den Aufgaben.') } }
   }
   return (
-    <Page title="Bank" actions={<><Button icon={<Send size={15} />} onClick={() => go('pay')}>Rechnungen bezahlen</Button><Button icon={<Plus size={15} />} onClick={() => setEdit(true)}>Konto anlegen</Button><Button kind="primary" icon={<FileUp size={15} />} onClick={() => openImport()}>Auszug importieren</Button></>}>
+    <Page title="Bank" actions={<>{kann('sepa') && <Button icon={<Send size={15} />} onClick={() => go('pay')}>Rechnungen bezahlen</Button>}<Button icon={<Plus size={15} />} onClick={() => setEdit(true)}>Konto anlegen</Button><Button kind="primary" icon={<FileUp size={15} />} onClick={() => openImport()}>Auszug importieren</Button></>}>
       {edit && <BankDialog bank={edit === true ? undefined : edit} onClose={() => setEdit(null)} />}
       {!banks ? <Loading error={error} /> : !banks.length ? <Empty icon={<CreditCard size={30} />} title="Noch kein Bankkonto" action={<Button kind="primary" onClick={() => setEdit(true)}>Konto anlegen</Button>}>Lege dein Geschäftskonto mit Anfangsbestand an. Danach importierst du Auszüge als CSV oder CAMT.053.</Empty> : <>
         <div className="bank-cards">
@@ -127,7 +127,7 @@ export function Bank() {
 
 /** Eine offene Zahlung klären: Beleg zuordnen oder direkt auf ein Konto buchen */
 function Resolve({ tx, onDone }: { tx: Json; onDone: () => void }) {
-  const { bump, toast, go, accounts } = useApp()
+  const { bump, toast, go, accounts, taxes } = useApp()
   const { run, busy } = useAction()
   const best = tx.candidates[0]
   const sg = tx.account_suggestion
@@ -195,7 +195,7 @@ function Resolve({ tx, onDone }: { tx: Json; onDone: () => void }) {
             <Field label="Steuer">{(id) => <TaxSelect id={id} value={tax} account={acc} side={tx.amount < 0 ? 'in' : 'out'} onChange={setTax} />}</Field>
             <Field wide label="Buchungstext">{(id) => <TextInput id={id} live value={text} placeholder={tx.name || tx.purpose} onCommit={setText} />}</Field>
           </div>
-          {tax.startsWith('VST') && <p className="notice">Für den Vorsteuerabzug brauchst du eine Rechnung. Lade sie besser hoch und ordne die Zahlung dann zu.</p>}
+          {taxes.find((t) => t.code === tax)?.kind === 'input' && <p className="notice">Für den Vorsteuerabzug brauchst du eine Rechnung. Lade sie besser hoch und ordne die Zahlung dann zu.</p>}
           {isAsset?.kind === 'aufwand' && tax === 'OHNE' && !sg && <p className="notice">Ohne Beleg fehlt dir später ein Nachweis für diese Ausgabe.</p>}
           <Button kind="primary" icon={<Check size={15} />} keys="↩" busy={busy} disabled={!acc} onClick={book}>Buchen</Button>
         </div>

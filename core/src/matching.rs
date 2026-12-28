@@ -2,6 +2,7 @@
 use crate::{
     db::{self, audit, exec, int, norm, row, rows, Company, NewEntry, Res},
     documents,
+    land::Land,
     money::{self, Cents},
     posting::{self, Posting, Side, Split},
     suggest,
@@ -23,6 +24,8 @@ pub struct Tx {
     pub purpose: String,
     pub status: String,
     pub bank_id: i64,
+    /// Zahlungsreferenz aus dem Kontoauszug
+    pub reference: String,
 }
 
 #[derive(Debug, Clone)]
@@ -37,6 +40,8 @@ pub struct Open {
     pub open: Cents,
     pub gross: Cents,
     pub booked: bool,
+    /// QR-Referenz oder Creditor Reference der Rechnung
+    pub pay_ref: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -120,7 +125,7 @@ fn name_score(tx: &Tx, partner: &str) -> i64 {
 }
 
 /// Bewertet einen einzelnen offenen Posten gegen eine Zahlung.
-pub fn score(tx: &Tx, o: &Open) -> Option<Candidate> {
+fn score(land: Land, tx: &Tx, o: &Open) -> Option<Candidate> {
     let sign = if o.outgoing { 1 } else { -1 };
     let want = sign * o.open;
     if want == 0 || want.signum() != tx.amount.signum() {
@@ -131,7 +136,9 @@ pub fn score(tx: &Tx, o: &Open) -> Option<Candidate> {
     let diff = want.abs() - tx.amount.abs();
     let mut part = Part { document_id: o.id, amount: o.open, skonto: 0 };
     let mut kind = "voll";
-    let numbered = number_in(&tx.purpose, &o.number);
+    // Die Referenz trägt eine Prüfziffer und gehört zu genau einer Rechnung. Sie schlägt jeden Text.
+    let referenced = !o.pay_ref.is_empty() && o.pay_ref == tx.reference;
+    let numbered = referenced || number_in(&tx.purpose, &o.number);
     let purpose = tx.purpose.to_lowercase();
     let named = purpose.contains("skonto");
     let partial = ["teilzahlung", "teilbetrag", "abschlag", "anzahlung", "einbehalt", "ratenzahlung"].iter().any(|w| purpose.contains(w));
@@ -145,24 +152,30 @@ pub fn score(tx: &Tx, o: &Open) -> Option<Candidate> {
         kind = "skonto";
         part.skonto = diff * o.open.signum();
         let pct = money::fmt(money::div_round(diff as i128 * 10000, want.abs() as i128));
-        reasons.push(format!("{} € weniger, das entspricht {} % Skonto", money::fmt(diff), pct.trim_end_matches('0').trim_end_matches(',')));
+        reasons.push(format!("{} weniger, das entspricht {} % Skonto", land.geld(diff), pct.trim_end_matches('0').trim_end_matches(',')));
     } else if diff > 0 && numbered {
         s += 15;
         kind = "teil";
         part.amount = sign * tx.amount;
-        reasons.push(format!("Teilzahlung, danach bleiben {} € offen", money::fmt(diff)));
+        reasons.push(format!("Teilzahlung, danach bleiben {} offen", land.geld(diff)));
     } else if diff < 0 && numbered {
         s += 5;
         kind = "ueber";
-        reasons.push(format!("{} € mehr als offen", money::fmt(-diff)));
+        reasons.push(format!("{} mehr als offen", land.geld(-diff)));
     } else {
         return None;
     }
-    if numbered {
+    if referenced {
+        s += 80;
+        reasons.push(format!("Zahlungsreferenz gehört zu Rechnung {}", o.number));
+    } else if numbered {
         s += 40;
         reasons.push(format!("Rechnungsnummer {} steht im Verwendungszweck", o.number));
     }
-    if let Some(n) = other_number(&tx.purpose, &o.number) {
+    if !referenced && !o.pay_ref.is_empty() && !tx.reference.is_empty() {
+        s -= 60;
+        reasons.push("Die Zahlungsreferenz gehört zu einer anderen Rechnung".into());
+    } else if let Some(n) = other_number(&tx.purpose, &o.number).filter(|_| !referenced) {
         s -= 60;
         reasons.push(format!("Im Verwendungszweck steht eine andere Nummer: {n}"));
     }
@@ -241,7 +254,11 @@ fn combos(tx: &Tx, open: &[Open]) -> Vec<Candidate> {
 }
 
 pub fn candidates(tx: &Tx, open: &[Open]) -> Vec<Candidate> {
-    let mut out: Vec<Candidate> = open.iter().filter_map(|o| score(tx, o)).collect();
+    kandidaten(Land::De, tx, open)
+}
+/// Das Land bestimmt nur, wie Beträge in den Begründungen stehen.
+pub fn kandidaten(land: Land, tx: &Tx, open: &[Open]) -> Vec<Candidate> {
+    let mut out: Vec<Candidate> = open.iter().filter_map(|o| score(land, tx, o)).collect();
     out.extend(combos(tx, open));
     out.sort_by_key(|c| (-c.score, c.pending, c.parts[0].document_id));
     out
@@ -257,7 +274,7 @@ pub fn best_auto(cands: &[Candidate]) -> Option<&Candidate> {
 pub fn open_items(c: &Connection, co: &Company) -> Res<Vec<Open>> {
     Ok(rows(
         c,
-        "SELECT d.id, d.direction, d.contact_id, d.partner, COALESCE(NULLIF(k.iban,''), d.iban) iban, d.number, d.doc_date, d.gross, d.status,
+        "SELECT d.id, d.direction, d.contact_id, d.partner, COALESCE(NULLIF(k.iban,''), d.iban) iban, d.number, d.doc_date, d.gross, d.status, d.pay_ref,
             d.gross - COALESCE((SELECT SUM(amount) FROM allocations a WHERE a.document_id=d.id),0) open
         FROM documents d LEFT JOIN contacts k ON k.id=d.contact_id
         WHERE d.company_id=? AND (d.status='gebucht' OR (d.status='neu' AND d.paid_by='offen')) AND d.gross<>0 ORDER BY d.doc_date, d.id",
@@ -278,6 +295,7 @@ pub fn open_items(c: &Connection, co: &Company) -> Res<Vec<Open>> {
             open: r["open"].as_i64().unwrap_or(0),
             gross: r["gross"].as_i64().unwrap_or(0),
             booked: r["status"] == "gebucht",
+            pay_ref: s("pay_ref"),
         }
     })
     .collect())
@@ -286,7 +304,7 @@ pub fn open_items(c: &Connection, co: &Company) -> Res<Vec<Open>> {
 fn to_tx(r: &Value) -> Tx {
     let s = |k: &str| r[k].as_str().unwrap_or("").to_string();
     let n = |k: &str| r[k].as_i64().unwrap_or(0);
-    Tx { id: n("id"), date: s("date"), amount: n("amount"), name: s("name"), iban: s("iban"), purpose: s("purpose"), status: s("status"), bank_id: n("bank_id") }
+    Tx { id: n("id"), date: s("date"), amount: n("amount"), name: s("name"), iban: s("iban"), purpose: s("purpose"), status: s("status"), bank_id: n("bank_id"), reference: s("reference") }
 }
 
 pub fn load(c: &Connection, co: &Company, id: i64) -> Res<Tx> {
@@ -309,7 +327,7 @@ pub fn auto_match(c: &Connection, co: &Company) -> Res<Vec<(i64, i64)>> {
         if !co.locked_until.is_empty() && tx.date <= co.locked_until {
             continue;
         }
-        let cands = candidates(&tx, &open);
+        let cands = kandidaten(co.land, &tx, &open);
         let Some(best) = best_auto(&cands).cloned() else { continue };
         assign_parts(c, co, &tx, &best.parts, None, true, &best.reasons.join(" · "))?;
         done.extend(best.parts.iter().map(|p| (tx.id, p.document_id)));
@@ -341,7 +359,7 @@ pub fn assign_parts(c: &Connection, co: &Company, tx: &Tx, parts: &[Part], rest:
         Some(r) if left != 0 => {
             post_direct(c, co, tx, &account, left, &[Split { gross: left.abs(), ..r }], "Rest der Zahlung")?;
         }
-        _ if left != 0 => return Err(format!("Es bleiben {} € übrig. Wähle weitere Belege oder ein Konto für den Rest.", money::fmt(left))),
+        _ if left != 0 => return Err(format!("Es bleiben {} übrig. Wähle weitere Belege oder ein Konto für den Rest.", co.geld(left))),
         _ => {}
     }
     exec(c, "UPDATE transactions SET status='erledigt', auto=?, reason=? WHERE id=?", params![auto, reason, tx.id])?;
@@ -351,8 +369,9 @@ pub fn assign_parts(c: &Connection, co: &Company, tx: &Tx, parts: &[Part], rest:
 fn post_direct(c: &Connection, co: &Company, tx: &Tx, bank: &str, amount: Cents, splits: &[Split], text: &str) -> Res<i64> {
     let mut splits = splits.to_vec();
     for s in &mut splits {
-        s.tax = suggest::fix_tax(c, co.id, &s.account, &s.tax)?;
+        s.tax = suggest::fix_tax(c, co, &s.account, &s.tax)?;
     }
+    suggest::pruefe_datum(co, &splits, &tx.date)?;
     suggest::deny_deduction(c, co, &splits)?;
     suggest::check(c, co, &splits)?;
     let side = if amount < 0 { Side::Haben } else { Side::Soll };
@@ -367,7 +386,7 @@ pub fn book(c: &Connection, co: &Company, tx: &Tx, splits: &[Split], text: &str)
     }
     let sum: Cents = splits.iter().map(|s| s.gross).sum();
     if splits.is_empty() || sum != tx.amount.abs() {
-        return Err(format!("Die Aufteilung ergibt {} €, die Zahlung {} €.", money::fmt(sum), money::fmt(tx.amount.abs())));
+        return Err(format!("Die Aufteilung ergibt {}, die Zahlung {}.", co.geld(sum), co.geld(tx.amount.abs())));
     }
     let bank = bank_ledger(c, tx.bank_id)?;
     let text = match (text.trim().is_empty(), tx.name.is_empty()) {
@@ -375,13 +394,13 @@ pub fn book(c: &Connection, co: &Company, tx: &Tx, splits: &[Split], text: &str)
         (true, false) => &tx.name,
         (true, true) => &tx.purpose,
     };
-    let suggested = suggest::suggest_bank(c, co, &tx.name, &tx.iban, &tx.purpose, tx.amount)?;
+    let suggested = suggest::suggest_bank(c, co, &tx.name, &tx.iban, &tx.purpose, tx.amount, &tx.date)?;
     post_direct(c, co, tx, &bank, tx.amount, splits, text)?;
     let before = suggested.as_ref().map(|s| s.positions.as_slice()).unwrap_or(&[]);
     let learned = suggest::learn_bank(c, co, &tx.name, &tx.purpose, tx.amount, splits, before)?;
     let name = db::account_name(c, co.id, &splits[0].account)?;
     exec(c, "UPDATE transactions SET status='erledigt', auto=0, reason=? WHERE id=?", params![format!("Gebucht auf {} {name}", splits[0].account), tx.id])?;
-    audit(c, co.id, "gebucht", "zahlung", tx.id, &format!("Zahlung {} über {} € auf {} {name} gebucht", text, money::fmt(tx.amount), splits[0].account), json!(splits))?;
+    audit(c, co.id, "gebucht", "zahlung", tx.id, &format!("Zahlung {} über {} auf {} {name} gebucht", text, co.geld(tx.amount), splits[0].account), json!(splits))?;
     Ok(learned)
 }
 
@@ -403,7 +422,7 @@ pub fn reset(c: &Connection, co: &Company, tx: &Tx, date: &str) -> Res<()> {
         }
     }
     exec(c, "UPDATE transactions SET status='offen', auto=0, reason='' WHERE id=?", params![tx.id])?;
-    audit(c, co.id, "gelöst", "zahlung", tx.id, &format!("Zuordnung der Zahlung {} über {} € gelöst", tx.name, money::fmt(tx.amount)), Value::Null)
+    audit(c, co.id, "gelöst", "zahlung", tx.id, &format!("Zuordnung der Zahlung {} über {} gelöst", tx.name, co.geld(tx.amount)), Value::Null)
 }
 
 /// Löst eine Zahlung vom Beleg. Eine Bankzahlung wird immer ganz gelöst, auch wenn sie mehrere Belege deckt.
@@ -435,10 +454,10 @@ pub fn open_cases(c: &Connection, co: &Company) -> Res<Vec<Value>> {
     let mut out = vec![];
     for r in rows(c, "SELECT * FROM transactions WHERE company_id=? AND status='offen' ORDER BY date DESC, id DESC", params![co.id])? {
         let tx = to_tx(&r);
-        let mut cands = candidates(&tx, &open);
+        let mut cands = kandidaten(co.land, &tx, &open);
         cands.truncate(5);
         let mut v = r.clone();
-        v["account_suggestion"] = json!(suggest::suggest_bank(c, co, &tx.name, &tx.iban, &tx.purpose, tx.amount)?);
+        v["account_suggestion"] = json!(suggest::suggest_bank(c, co, &tx.name, &tx.iban, &tx.purpose, tx.amount, &tx.date)?);
         v["candidates"] = json!(cands);
         out.push(v);
     }
@@ -488,6 +507,9 @@ pub fn save_bank(c: &Connection, co: &Company, p: &Value) -> Res<i64> {
     if !iban.is_empty() && !crate::extract::iban_ok(&iban) {
         return Err("Die IBAN stimmt nicht, die Prüfziffer passt nicht.".into());
     }
+    if co.land.kann("qrrechnung") && crate::qrrechnung::ist_qr_iban(&iban) {
+        return Err("Das ist eine QR-IBAN. Sie steht nur auf Rechnungen und gehört in die Einstellungen unter „Rechnungen“. Trage hier die normale IBAN des Kontos ein, sie steht auf dem Kontoauszug.".into());
+    }
     if let Some(id) = p["id"].as_i64() {
         let old = row(c, "SELECT account, opening, opening_date FROM bank_accounts WHERE id=? AND company_id=?", params![id, co.id])?.ok_or("Bankkonto nicht gefunden.")?;
         exec(c, "UPDATE bank_accounts SET name=?, iban=? WHERE id=?", params![name, iban, id])?;
@@ -536,13 +558,36 @@ mod tests {
     use super::*;
 
     fn tx(amount: Cents, name: &str, purpose: &str) -> Tx {
-        Tx { id: 1, date: "2026-11-20".into(), amount, name: name.into(), iban: String::new(), purpose: purpose.into(), status: "offen".into(), bank_id: 1 }
+        Tx { id: 1, date: "2026-11-20".into(), amount, name: name.into(), iban: String::new(), purpose: purpose.into(), status: "offen".into(), bank_id: 1, reference: String::new() }
     }
     fn open(id: i64, outgoing: bool, partner: &str, number: &str, open: Cents) -> Open {
         Open {
             id, outgoing, contact_id: Some(if partner.starts_with('B') { 7 } else { 8 }), partner: partner.into(), iban: String::new(),
-            number: number.into(), date: "2026-11-10".into(), open, gross: open, booked: true,
+            number: number.into(), date: "2026-11-10".into(), open, gross: open, booked: true, pay_ref: String::new(),
         }
+    }
+
+    /// Die Referenz entscheidet auch dann, wenn Name und Text nichts hergeben. Betrag und Referenz müssen beide passen.
+    #[test]
+    fn zahlungsreferenz_ordnet_sicher_zu() {
+        let r = |n: &str| crate::qrrechnung::qrr(n).unwrap();
+        let o = [Open { pay_ref: r("20260001"), ..open(1, true, "Bäckerei", "RE-2026-0001", 5000) }, Open { pay_ref: r("20260002"), ..open(2, true, "Bäckerei", "RE-2026-0002", 5000) }];
+        let zahlung = |betrag, referenz: String| Tx { reference: referenz, ..tx(betrag, "Unbekannte Person", "") };
+        let c = kandidaten(Land::Ch, &zahlung(5000, r("20260002")), &o);
+        let b = best_auto(&c).unwrap();
+        assert_eq!(b.parts[0].document_id, 2);
+        assert!(b.reasons.iter().any(|t| t.contains("Zahlungsreferenz") && t.contains("RE-2026-0002")));
+        // Falscher Betrag: Vorschlag ja, aber der Mensch entscheidet
+        for betrag in [4000, 6000] {
+            let c = kandidaten(Land::Ch, &zahlung(betrag, r("20260002")), &o);
+            assert_eq!(c[0].parts[0].document_id, 2);
+            assert!(best_auto(&c).is_none(), "{betrag}");
+        }
+        // Eine fremde Referenz ordnet nichts zu, auch wenn der Betrag passt
+        assert!(best_auto(&kandidaten(Land::Ch, &zahlung(5000, r("999")), &o[..1])).is_none());
+        // Dieselbe Referenz an zwei Rechnungen ist nicht eindeutig
+        let doppelt = [o[0].clone(), Open { pay_ref: r("20260001"), ..o[1].clone() }];
+        assert!(best_auto(&kandidaten(Land::Ch, &zahlung(5000, r("20260001")), &doppelt)).is_none());
     }
 
     #[test]

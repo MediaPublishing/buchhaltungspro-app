@@ -2,7 +2,7 @@
 //! Annehmen, Ablehnen und Zurücknehmen gibt es nur für die Oberfläche, nie für den Zugang von außen.
 use crate::{
     db::{self, audit, e, exec, int, row, rows, text, Company, Res},
-    documents, matching, money, posting::Split, suggest, tax, workspace as ws,
+    documents, matching, posting::Split, suggest, tax, workspace as ws,
 };
 use rusqlite::{params, Connection};
 use serde_json::{json, Value};
@@ -37,14 +37,15 @@ fn insert(c: &Connection, co: &Company, origin: &str, kind: &str, doc: Option<i6
     Ok(c.last_insert_rowid())
 }
 
-/// Nur bekannte Konten und Steuerschlüssel. Fehlt der Schlüssel, gilt der übliche des Kontos.
-fn known_tax(c: &Connection, co: &Company, account: &str, code: &str) -> Res<String> {
+/// Nur Konten der Firma und Steuerschlüssel ihres Landes. Fehlt der Schlüssel, gilt der übliche des Kontos.
+fn known_tax(c: &Connection, co: &Company, account: &str, code: &str, tag: &str) -> Res<String> {
     let a = row(c, "SELECT auto, usual FROM accounts WHERE company_id=? AND no=?", params![co.id, account])?.ok_or_else(|| format!("Das Konto „{}“ gibt es nicht.", plain(account, 12)))?;
-    let code = if code.is_empty() { co.adapt(a["usual"].as_str().filter(|u| !u.is_empty()).unwrap_or("OHNE")) } else { code };
+    let code = if code.is_empty() { co.adapt(co.land.am_tag(a["usual"].as_str().filter(|u| !u.is_empty()).unwrap_or("OHNE"), tag), tag) } else { code };
     if tax::get(code).is_none() {
         return Err(format!("Den Steuerschlüssel „{}“ gibt es nicht.", plain(code, 12)));
     }
-    suggest::fix_tax(c, co.id, account, code)
+    co.land.schluessel(code)?;
+    suggest::fix_tax(c, co, account, code)
 }
 
 /// Kontierung für einen Beleg, der noch zu prüfen ist. Dieselbe Prüfung wie beim Buchen läuft einmal zur Probe.
@@ -56,14 +57,17 @@ pub fn for_document(c: &Connection, co: &Company, origin: &str, doc: i64, positi
     if positions.is_empty() || positions.len() > 50 {
         return Err("Ein Vorschlag braucht 1 bis 50 Positionen.".into());
     }
+    if !d.currency.is_empty() && !d.amount_ok {
+        return Err(format!("Der Beleg lautet auf {}. Zuerst trägt der Mensch in Buchhaltungspro den Betrag in {} ein.", d.currency, co.regeln().waehrung));
+    }
     let mut pos = vec![];
     let mut sum = 0i64;
     for p in positions {
         sum = sum.checked_add(p.gross).ok_or("Der Betrag ist zu groß.")?;
-        pos.push(Split { tax: known_tax(c, co, &p.account, &p.tax)?, text: plain(&p.text, 200), ..p });
+        pos.push(Split { tax: known_tax(c, co, &p.account, &p.tax, d.tag())?, text: plain(&p.text, 200), ..p });
     }
     if sum != d.gross {
-        return Err(format!("Die Aufteilung ergibt {} €, der Beleg {} €.", money::fmt(sum), money::fmt(d.gross)));
+        return Err(format!("Die Aufteilung ergibt {}, der Beleg {}.", co.geld(sum), co.geld(d.gross)));
     }
     step(c, false, || match documents::update(c, co, doc, &json!({ "positions": pos }))?["lines_error"].as_str() {
         Some(m) => Err(m.to_string()),
@@ -85,6 +89,9 @@ pub fn for_entry(c: &Connection, co: &Company, origin: &str, p: &Value, reason: 
     }
     if v["tax"] != "" && tax::get(v["tax"].as_str().unwrap_or("")).is_none() {
         return Err("Den Steuerschlüssel gibt es nicht.".into());
+    }
+    if v["tax"] != "" {
+        co.land.schluessel(v["tax"].as_str().unwrap_or(""))?;
     }
     step(c, false, || ws::manual(c, co, &v))?;
     insert(c, co, origin, "buchung", None, &v, None, reason)
@@ -170,7 +177,7 @@ fn fill(c: &Connection, co: &Company, v: &Value) -> Res<(i64, Value, Value)> {
     }
     let sum: i64 = v["payload"]["positions"].as_array().into_iter().flatten().filter_map(|p| p["gross"].as_i64()).sum();
     if sum != d.gross {
-        return Err(format!("Der Beleg hat jetzt {} €, der Vorschlag {} €.", money::fmt(d.gross), money::fmt(sum)));
+        return Err(format!("Der Beleg hat jetzt {}, der Vorschlag {}.", co.geld(d.gross), co.geld(sum)));
     }
     let before = json!({ "positions": d.positions, "touched": int(c, "SELECT touched FROM documents WHERE id=?", params![doc])? });
     let now = documents::update(c, co, doc, &json!({ "positions": v["payload"]["positions"] }))?;

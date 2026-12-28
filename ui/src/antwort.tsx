@@ -87,7 +87,7 @@ function tabelle(z: string[], i: number, vorrat: Vorrat) {
 
 const PUNKT = /^(?:[-*+]|(0|[1-9]\d{0,2})\.)\s+(\S.*)$/
 /** Punkt einer Liste. „- 5,00 €“ allein kann ein Minus sein und bleibt Text. */
-const punkt = (z: string) => { const m = PUNKT.exec(z.trim()); return m && (m[1] || !/^[\d.,\s]+(?:€|EUR|%)?$/.test(m[2])) ? { nr: m[1], text: m[2] } : null }
+const punkt = (z: string) => { const m = PUNKT.exec(z.trim()); return m && (m[1] || !/^(?:CHF\s*)?[\d.,'’\s]+(?:€|EUR|CHF|%)?$/.test(m[2])) ? { nr: m[1], text: m[2] } : null }
 
 const MAX_EBENEN = 3
 const einzug = (z: string) => { let n = 0; for (const c of z) if (c === ' ') n++; else if (c === '\t') n += 4; else break; return n }

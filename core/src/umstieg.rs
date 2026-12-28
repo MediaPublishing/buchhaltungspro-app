@@ -9,8 +9,10 @@
 use crate::{
     bank_import, chart, datev,
     db::{self, audit, de, exec, int, norm, row, rows, text, Company, NewEntry, Res},
-    extract, matching,
-    money::{self, Cents},
+    extract,
+    land::Land,
+    matching,
+    money::{self, Cents, Satz},
     posting::{self, Posting, Side, Split},
     suggest, tabelle, tax,
 };
@@ -45,7 +47,7 @@ const CONTACTS: &[Field] = &[
     f("zip", "PLZ", &["plzrechnungsadresse", "plz", "postleitzahl", "zip"]),
     f("city", "Ort", &["ortrechnungsadresse", "ort", "stadt", "city"]),
     f("country", "Land", &["landrechnungsadresse", "land", "länderkürzel", "ländercode", "country"]),
-    f("vat_id", "USt-IdNr.", &["ustidnr", "ustid", "umsatzsteuerid", "umsatzsteueridentifikationsnummer", "vatid", "euustid"]),
+    f("vat_id", "USt-IdNr.", &["ustidnr", "ustid", "umsatzsteuerid", "umsatzsteueridentifikationsnummer", "vatid", "euustid", "uidnummer", "uidnr", "mwstnummer", "mwstnr", "uid"]),
     f("iban", "IBAN", &["iban"]),
     f("email", "E-Mail", &["email", "emailadresse", "mail", "geschäftlichemail"]),
     f("phone", "Telefon", &["telefon", "telefonnummer", "phone", "geschäftlichrufnummer", "mobil"]),
@@ -178,7 +180,7 @@ pub struct Options {
     /// Offene Posten: zahlung (zählen mit der Zahlung) oder vortrag (im alten Programm schon gezählt)
     pub count: String,
     /// Offene Posten: Steuersatz, wenn die Datei keinen nennt
-    pub rate: Option<i64>,
+    pub rate: Option<Satz>,
     pub income: String,
     pub expense: String,
     /// Anfangsbestände: Stand am Ende dieses Tages
@@ -547,7 +549,11 @@ impl<'a> Run<'a> {
                     None => x.contact(&name)?,
                 };
                 let mut filled = known.is_none();
-                for (k, v) in [("street", g("street")), ("zip", g("zip")), ("city", g("city")), ("vat_id", g("vat_id").replace(' ', "")), ("iban", iban), ("email", g("email")), ("phone", g("phone")), ("note", g("note")), ("payment_days", days)] {
+                let vat_id = x.co.land.uid(&g("vat_id")).unwrap_or_else(|m| {
+                    x.say(line, "hinweis", format!("{m} Das Feld bleibt bei „{name}“ leer."));
+                    String::new()
+                });
+                for (k, v) in [("street", g("street")), ("zip", g("zip")), ("city", g("city")), ("vat_id", vat_id), ("iban", iban), ("email", g("email")), ("phone", g("phone")), ("note", g("note")), ("payment_days", days)] {
                     // Bei vorhandenen Kontakten füllt der Import nur leere Felder
                     if !v.is_empty() && text(x.c, &format!("SELECT CAST({k} AS TEXT) FROM contacts WHERE id=?"), params![id])?.is_empty() {
                         x.change("contacts", id, k, &v)?;
@@ -556,9 +562,10 @@ impl<'a> Run<'a> {
                 }
                 if known.is_none() {
                     let land = g("country");
-                    let code = country(&land).unwrap_or_else(|| {
-                        x.say(line, "hinweis", format!("Das Land „{land}“ kenne ich nicht als Kürzel. „{name}“ steht deshalb mit DE in der Liste."));
-                        "DE".into()
+                    let own = x.co.land.id();
+                    let code = country(&land, own).unwrap_or_else(|| {
+                        x.say(line, "hinweis", format!("Das Land „{land}“ kenne ich nicht als Kürzel. „{name}“ steht deshalb mit {own} in der Liste."));
+                        own.into()
                     });
                     exec(x.c, "UPDATE contacts SET country=? WHERE id=?", params![code, id])?;
                 }
@@ -695,10 +702,10 @@ impl<'a> Run<'a> {
                 x.numbers.insert(personal.clone(), contact);
                 let split = if cash {
                     let rate = match g("tax") {
-                        v if v.is_empty() => x.o.rate.unwrap_or(if x.co.no_deduction() { 0 } else { 19 }),
+                        v if v.is_empty() => x.o.rate.unwrap_or(x.usual_rate(dir, &date)),
                         v => percent(&v).ok_or_else(|| unread("Steuersatz", &v))?,
                     };
-                    x.item_split(dir, rate, open)?
+                    x.item_split(dir, rate, open, &date)?
                 } else {
                     Split { account: x.co.acc("vortrag"), tax: "OHNE".into(), gross: open, text: String::new() }
                 };
@@ -716,21 +723,32 @@ impl<'a> Run<'a> {
         Ok(())
     }
 
-    fn item_split(&self, dir: &str, rate: i64, gross: Cents) -> Res<Split> {
+    /// Normaler Satz des Landes an diesem Tag, ohne Steuer für Firmen, die keine abziehen. Mit Saldosteuersatz steht sie trotzdem auf den Rechnungen.
+    fn usual_rate(&self, dir: &str, date: &str) -> Satz {
         let co = self.co;
-        if ![0, 7, 19].contains(&rate) {
-            return Err(format!("Den Steuersatz {rate} % kennt die App nicht. Möglich sind 19, 7 und 0."));
+        if co.no_deduction() && !(dir == "ausgang" && co.status() == "saldo") {
+            return Satz::NULL;
+        }
+        co.land.saetze_am(date).first().copied().unwrap_or(Satz::zehntel(co.regeln().saetze[0]))
+    }
+
+    fn item_split(&self, dir: &str, rate: Satz, gross: Cents, date: &str) -> Res<Split> {
+        let co = self.co;
+        if !co.land.kennt_satz(rate, date) {
+            return Err(format!("Den Steuersatz {rate} % kennt die App nicht. Möglich sind {}.", co.land.saetze_text(date)));
         }
         let (account, code) = if dir == "ausgang" {
-            let key = if co.small_business { "erloese_klein" } else { match rate { 19 => "erloese19", 7 => "erloese7", _ => "erloese_frei" } };
-            let own = !self.o.income.is_empty() && rate == self.o.rate.unwrap_or(19);
-            (if own { self.o.income.clone() } else { co.acc(key) }, if co.small_business { "OHNE" } else { tax::output_code(rate) })
+            let code = co.land.umsatzsteuer(rate, date);
+            let fixed = chart::by_auto(code).filter(|a| a.key.starts_with("erloese")).map_or("erloese_frei", |a| a.key);
+            let key = if co.small_business { "erloese_klein" } else if code != "OHNE" && fixed == "erloese_frei" { "erloese" } else { fixed };
+            let own = !self.o.income.is_empty() && rate == self.o.rate.unwrap_or(self.usual_rate(dir, date));
+            (if own { self.o.income.clone() } else { co.acc(key) }, if co.small_business { "OHNE" } else { co.adapt(code, date) })
         } else {
-            (if self.o.expense.is_empty() { co.acc("sonstige") } else { self.o.expense.clone() }, if co.no_deduction() { "OHNE" } else { tax::input_code(rate) })
+            (if self.o.expense.is_empty() { co.acc("sonstige") } else { self.o.expense.clone() }, if co.no_deduction() { "OHNE" } else { co.land.vorsteuer(rate, date) })
         };
-        let tax = suggest::fix_tax(self.c, co.id, &account, code)?;
+        let tax = suggest::fix_tax(self.c, co, &account, code)?;
         let sp = Split { account, tax, gross, text: String::new() };
-        self.allowed(std::slice::from_ref(&sp))?;
+        self.allowed(std::slice::from_ref(&sp), date)?;
         Ok(sp)
     }
 
@@ -742,7 +760,7 @@ impl<'a> Run<'a> {
         let lines = posting::build(&co.chart, &Posting { counter: b.counter.no().into(), counter_side: b.side, splits: splits.to_vec() })?;
         let gross: Cents = splits.iter().map(|s| s.gross).sum();
         let tax: Cents = lines.iter().filter(|l| l.role == "tax_in" || l.role == "tax_out" && dir == "ausgang").map(|l| l.debit - l.credit).sum::<Cents>().abs();
-        let mut rates: Vec<String> = splits.iter().map(|s| tax::get(&s.tax).filter(|t| matches!(t.kind, tax::Kind::Input | tax::Kind::Output)).map_or(0, |t| t.rate).to_string()).collect();
+        let mut rates: Vec<String> = splits.iter().map(|s| tax::get(&s.tax).filter(|t| matches!(t.kind, tax::Kind::Input | tax::Kind::Output)).map_or(Satz::NULL, |t| t.rate).text()).collect();
         rates.sort();
         rates.dedup();
         exec(c, "INSERT INTO documents(company_id, direction, status, contact_id, partner, number, doc_date, due_date, gross, tax_amount, tax_rate, note, read_method, positions_json, touched, created, booked_at, takeover_id)
@@ -760,7 +778,8 @@ impl<'a> Run<'a> {
 
     // ---------- Buchungen ----------
 
-    fn allowed(&self, splits: &[Split]) -> Res<()> {
+    fn allowed(&self, splits: &[Split], date: &str) -> Res<()> {
+        suggest::pruefe_datum(self.co, splits, date)?;
         suggest::deny_deduction(self.c, self.co, splits)?;
         suggest::check(self.c, self.co, splits)
     }
@@ -796,7 +815,8 @@ impl<'a> Run<'a> {
         if !info.auto.is_empty() && taxed.is_some_and(|t| t.code != info.auto) {
             return Err(format!("{} bringt seine Steuer selbst mit, in der Datei steht dazu ein anderer Steuerschlüssel.", acc.no()));
         }
-        let code = if info.auto.is_empty() { code.unwrap_or("OHNE").to_string() } else { info.auto };
+        // In der Schweiz hängt die Art der Vorsteuer am Konto
+        let code = if info.auto.is_empty() { self.co.land.passend(code.unwrap_or("OHNE"), acc.no()).to_string() } else { info.auto };
         Ok((acc, code, counter, side))
     }
 
@@ -820,7 +840,7 @@ impl<'a> Run<'a> {
         let mut fresh = vec![];
         for b in all {
             if self.known(&b)? {
-                self.say(b.line, "doppelt", format!("Diese Buchung vom {} über {} € gibt es schon. Ich lasse die Zeile aus.", de(&b.date), money::fmt(b.total())));
+                self.say(b.line, "doppelt", format!("Diese Buchung vom {} über {} gibt es schon. Ich lasse die Zeile aus.", de(&b.date), self.co.geld(b.total())));
                 continue;
             }
             let key = format!("{}|{}|{:?}|{:?}|{}|{}", b.date, b.counter.no(), b.side, b.parts, b.reference, b.text);
@@ -869,7 +889,7 @@ impl<'a> Run<'a> {
                     b.parts.extend(o.parts.iter().cloned().map(|p| Part { gross: p.gross * turn, ..p }));
                 }
                 let splits = b.splits();
-                x.allowed(&splits)?;
+                x.allowed(&splits, &b.date)?;
                 let kind = if splits.iter().all(|s| s.account == x.co.acc("vortrag")) { "eroeffnung" } else { "beleg" };
                 x.document(kind, &b, contact, &splits, "")?;
                 d.iter().for_each(|b| x.note(b));
@@ -978,7 +998,7 @@ impl<'a> Run<'a> {
             return Err("Diese Buchung berührt mehrere Bankkonten. Erfasse sie von Hand.".into());
         }
         let splits = b.splits();
-        self.allowed(&splits)?;
+        self.allowed(&splits, &b.date)?;
         let mut contact = None;
         for k in std::iter::once(&b.counter).chain(b.parts.iter().map(|p| &p.konto)).filter(|k| k.person()) {
             let id = self.person(k.no(), "")?;
@@ -1022,7 +1042,7 @@ impl<'a> Run<'a> {
                 exec(self.c, "UPDATE transactions SET status='erledigt', reason='Aus dem Import zugeordnet' WHERE id=?", params![id])?;
                 return Ok(id);
             }
-            return Err(format!("Eine Bankbewegung vom {} über {} € ist schon gebucht. Nimm diese Zeile aus der Datei oder löse die vorhandene Zuordnung.", de(&b.date), money::fmt(amount)));
+            return Err(format!("Eine Bankbewegung vom {} über {} ist schon gebucht. Nimm diese Zeile aus der Datei oder löse die vorhandene Zuordnung.", de(&b.date), self.co.geld(amount)));
         }
         self.txs += 1;
         let purpose = [&b.reference, &b.text].into_iter().filter(|t| !t.is_empty()).cloned().collect::<Vec<_>>().join(" ");
@@ -1059,7 +1079,7 @@ impl<'a> Run<'a> {
                 for k in [&soll, &haben] {
                     income |= x.info(k)?.kind == "ertrag";
                 }
-                let code = tax_code(&g("tax"), info.bu, income)?;
+                let code = tax_code(x.co.land, &g("tax"), info.bu, income, &date)?;
                 let (konto, code, counter, side) = x.orient(soll, haben, code)?;
                 out.push(Booking { line, date, counter, side, parts: vec![Part { konto, code, gross: gross.abs(), text: g("text") }], reference: g("reference"), text: g("text") });
                 Ok(false)
@@ -1127,7 +1147,7 @@ impl<'a> Run<'a> {
                 }
                 let sum: Cents = g.legs.iter().map(|p| p.amount).sum();
                 if sum != 0 {
-                    return Err(format!("Soll und Haben dieser Buchung unterscheiden sich um {} €.", money::fmt(sum.abs())));
+                    return Err(format!("Soll und Haben dieser Buchung unterscheiden sich um {}.", x.co.geld(sum.abs())));
                 }
                 db::check_open_period(x.co, &g.date)?;
                 struct Base<'b> {
@@ -1136,24 +1156,22 @@ impl<'a> Run<'a> {
                     code: &'static str,
                     gross: Cents,
                 }
-                let (mut base, mut taxes): (Vec<Base>, Vec<(&Leg, &'static str)>) = (vec![], vec![]);
+                // Auf einem Steuerkonto können mehrere Sätze laufen. Welcher gemeint ist, zeigt der Nettobetrag daneben.
+                let (mut base, mut taxes): (Vec<Base>, Vec<(&Leg, Vec<&'static tax::TaxCode>)>) = (vec![], vec![]);
                 for leg in &g.legs {
                     let info = x.info(&leg.konto)?;
-                    match info.key.as_str() {
-                        "vst19" => taxes.push((leg, "VST19")),
-                        "vst7" => taxes.push((leg, "VST7")),
-                        "ust19" => taxes.push((leg, "UST19")),
-                        "ust7" => taxes.push((leg, "UST7")),
-                        _ => base.push(Base { leg, info, code: "OHNE", gross: leg.amount }),
-                    }
+                    let codes = x.co.land.schluessel_auf(&info.key);
+                    if codes.is_empty() { base.push(Base { leg, info, code: "OHNE", gross: leg.amount }) } else { taxes.push((leg, codes)) }
                 }
-                for (t, code) in taxes {
-                    let rate = tax::get(code).map_or(0, |c| c.rate);
-                    let hit = base.iter_mut().find(|b| b.code == "OHNE" && !b.leg.konto.person() && !b.info.money() && b.leg.amount.signum() == t.amount.signum() && (money::tax_from_net(b.leg.amount, rate) - t.amount).abs() <= 2);
-                    let hit = hit.ok_or_else(|| format!("Die Steuer von {} € auf Konto {} passt zu keiner anderen Zeile der Buchung.", money::fmt(t.amount.abs()), t.konto.no()))?;
-                    hit.code = code;
+                for (t, codes) in taxes {
+                    let off = |b: &Base, k: &tax::TaxCode| (money::tax_from_net(b.leg.amount, k.rate) - t.amount).abs();
+                    let free = |b: &Base| b.code == "OHNE" && !b.leg.konto.person() && !b.info.money() && b.leg.amount.signum() == t.amount.signum();
+                    let hit = base.iter().enumerate().filter(|(_, b)| free(b)).flat_map(|(i, b)| codes.iter().map(move |k| (i, *k, off(b, k)))).filter(|h| h.2 <= 2 && h.1.gueltig(&g.date)).min_by_key(|h| (if codes.len() > 1 { h.2 } else { 0 }, h.0));
+                    let (i, code, _) = hit.ok_or_else(|| format!("Die Steuer von {} auf Konto {} passt zu keiner anderen Zeile der Buchung.", x.co.geld(t.amount.abs()), t.konto.no()))?;
+                    let hit = &mut base[i];
+                    hit.code = code.code;
                     hit.gross += t.amount;
-                    if money::tax_from_gross(hit.gross, rate) != t.amount {
+                    if money::tax_from_gross(hit.gross, code.rate) != t.amount {
                         x.say(t.line, "hinweis", "Netto und Steuer runden sich hier um einen Cent anders. Der Bruttobetrag bleibt gleich.");
                     }
                 }
@@ -1230,7 +1248,9 @@ impl<'a> Run<'a> {
                 continue;
             }
             if v > 0 { self.debit += v } else { self.credit -= v }
-            if k.no().starts_with('9') && !k.person() {
+            // Österreich führt die Privatkonten in der Neunerklasse, sie gehören zum Anfangsbestand
+            let book = self.accounts.get(k.no()).is_some_and(|i| !i.key.is_empty() && i.key != "vortrag");
+            if k.no().starts_with('9') && !k.person() && !book {
                 continue;
             }
             if let Some(first) = seen.insert(k.no().into(), line) {
@@ -1256,7 +1276,7 @@ impl<'a> Run<'a> {
                         x.say(line, "doppelt", format!("Der Anfangsbestand von {} ist schon gebucht.", k.no()));
                         return Ok(false);
                     }
-                    return Err(format!("Für das Konto {} steht schon ein anderer Anfangsbestand von {} € in den Büchern. Ändere ihn zuerst oder nimm den früheren Import zurück.", k.no(), money::fmt(had)));
+                    return Err(format!("Für das Konto {} steht schon ein anderer Anfangsbestand von {} in den Büchern. Ändere ihn zuerst oder nimm den früheren Import zurück.", k.no(), x.co.geld(had)));
                 }
                 if info.bank() {
                     let bank = x.bank(k.no(), &date)?;
@@ -1275,12 +1295,12 @@ impl<'a> Run<'a> {
         }
         for (i, what) in ["Forderungen an Kunden", "Verbindlichkeiten bei Lieferanten"].iter().enumerate() {
             if open[i] != 0 {
-                self.say(0, "hinweis", format!("{what} ({} €) entstehen aus den einzelnen Rechnungen. Übernimm sie als offene Posten, hier stehen sie nur in der Summenprobe.", money::fmt(open[i].abs())));
+                self.say(0, "hinweis", format!("{what} ({}) entstehen aus den einzelnen Rechnungen. Übernimm sie als offene Posten, hier stehen sie nur in der Summenprobe.", self.co.geld(open[i].abs())));
             }
         }
         let gap = self.debit - self.credit;
         if gap != 0 {
-            self.say(0, "fehler", format!("Soll und Haben unterscheiden sich um {} €. Es fehlt ein Konto oder ein Vorzeichen ist falsch.", money::fmt(gap.abs())));
+            self.say(0, "fehler", format!("Soll und Haben unterscheiden sich um {}. Es fehlt ein Konto oder ein Vorzeichen ist falsch.", self.co.geld(gap.abs())));
         }
         Ok(())
     }
@@ -1368,11 +1388,11 @@ impl Spare {
     }
 }
 
-/// Ländernamen, wie andere Programme sie ausschreiben: die EU, die Nachbarn und häufige Handelspartner
-fn country(v: &str) -> Option<String> {
+/// Ländernamen, wie andere Programme sie ausschreiben: die EU, die Nachbarn und häufige Handelspartner. Ohne Angabe gilt das eigene Land.
+fn country(v: &str, own: &'static str) -> Option<String> {
     let v = norm(v);
     let known = [
-        ("deutschland", "DE"), ("germany", "DE"), ("d", "DE"), ("", "DE"), ("österreich", "AT"), ("austria", "AT"), ("a", "AT"), ("schweiz", "CH"), ("switzerland", "CH"), ("liechtenstein", "LI"),
+        ("deutschland", "DE"), ("germany", "DE"), ("d", "DE"), ("", own), ("österreich", "AT"), ("austria", "AT"), ("a", "AT"), ("schweiz", "CH"), ("switzerland", "CH"), ("liechtenstein", "LI"),
         ("niederlande", "NL"), ("frankreich", "FR"), ("italien", "IT"), ("spanien", "ES"), ("portugal", "PT"), ("polen", "PL"), ("belgien", "BE"), ("luxemburg", "LU"), ("dänemark", "DK"), ("irland", "IE"),
         ("schweden", "SE"), ("finnland", "FI"), ("norwegen", "NO"), ("island", "IS"), ("tschechien", "CZ"), ("tschechischerepublik", "CZ"), ("slowakei", "SK"), ("ungarn", "HU"), ("slowenien", "SI"), ("kroatien", "HR"),
         ("rumänien", "RO"), ("bulgarien", "BG"), ("griechenland", "GR"), ("zypern", "CY"), ("malta", "MT"), ("estland", "EE"), ("lettland", "LV"), ("litauen", "LT"),
@@ -1381,45 +1401,49 @@ fn country(v: &str) -> Option<String> {
     known.iter().find(|x| x.0 == v).map(|x| x.1.to_string()).or_else(|| (v.len() == 2 && v.is_ascii()).then(|| v.to_uppercase()))
 }
 
-/// „19 %“, „19,00“ und die Excel-Schreibweise „0,19“
-fn percent(v: &str) -> Option<i64> {
-    match money::parse(&v.replace('%', ""))? {
-        c @ (19 | 7 | 5 | 16) if !v.contains('%') => Some(c),
-        c if c % 100 == 0 => Some(c / 100),
-        _ => None,
+/// „19 %“, „19,00“, „8,1“ und die Excel-Schreibweisen „0,19“ und „0,081“
+fn percent(v: &str) -> Option<Satz> {
+    let t = v.replace('%', "");
+    let t = t.trim();
+    let part = t.strip_prefix("0,").or(t.strip_prefix("0.")).map(|r| r.trim_end_matches('0')).filter(|r| !v.contains('%') && !r.is_empty());
+    match part {
+        Some(r) if r.len() <= 3 && r.bytes().all(|b| b.is_ascii_digit()) => format!("{r:0<3}").parse().ok().map(Satz::zehntel),
+        Some(_) => None,
+        None => Satz::lesen(t),
     }
 }
 
 /// Steuerschlüssel aus der Datei. `bu` heißt: Die Spalte enthält DATEV-Schlüssel, keine Prozentsätze.
-fn tax_code(v: &str, bu: bool, income: bool) -> Res<Option<&'static str>> {
+fn tax_code(land: Land, v: &str, bu: bool, income: bool, date: &str) -> Res<Option<&'static str>> {
     let v = v.trim();
     if v.chars().all(|c| c == '0') {
         return Ok(None);
     }
-    if let Some(t) = tax::get(&v.to_uppercase()) {
-        return Ok(Some(t.code));
+    if tax::get(&v.to_uppercase()).is_some() {
+        return land.schluessel(&v.to_uppercase()).map(|t| Some(t.code));
     }
     if bu {
         let key = v.trim_start_matches('0');
-        return tax::TAX_CODES.iter().find(|t| t.bu == key).map(|t| Some(t.code)).ok_or_else(|| format!("Den Steuerschlüssel {v} kennt Buchhaltungspro nicht. Erfasse diese Buchung von Hand oder frag deine Steuerberatung."));
+        return land.regeln().steuer.iter().find(|t| !t.bu.is_empty() && t.bu == key).map(|t| Some(t.code)).ok_or_else(|| format!("Den Steuerschlüssel {v} kennt Buchhaltungspro nicht. Erfasse diese Buchung von Hand oder frag deine Steuerberatung."));
     }
     let digits: String = v.chars().filter(|c| c.is_ascii_digit() || ",.%".contains(*c)).collect();
     match percent(digits.trim_start_matches(['.', ','])) {
-        Some(0) => Ok(None),
-        Some(r @ (7 | 19)) => {
+        Some(Satz::NULL) => Ok(None),
+        Some(r) if land.kennt_satz(r, date) => {
             let up = v.to_lowercase();
             let out = if up.contains("vorsteuer") || up.contains("vst") { false } else { income || up.contains("umsatzsteuer") || up.contains("ust") };
-            Ok(Some(if out { tax::output_code(r) } else { tax::input_code(r) }))
+            Ok(Some(if out { land.umsatzsteuer(r, date) } else { land.vorsteuer(r, date) }))
         }
-        _ => Err(format!("Den Steuersatz „{v}“ kennt Buchhaltungspro nicht. Möglich sind 19, 7 und 0 Prozent.")),
+        _ => Err(format!("Den Steuersatz „{v}“ kennt Buchhaltungspro nicht. Möglich sind {} Prozent.", land.saetze_text(date))),
     }
 }
 
 /// Das ähnlichste Konto aus dem mitgelieferten Kontenrahmen
 fn like(co: &Company, no: &str) -> &'static chart::Acc {
     let n: i64 = no.parse().unwrap_or(0);
-    chart::ACCOUNTS
-        .iter()
+    let all = co.regeln().konten;
+    all.iter()
+        .filter(|a| a.form.is_empty() || a.form == co.form())
         .filter(|a| !["forderungen", "verbindlichkeiten", "vortrag", "bank", "bank2", "bank3"].contains(&a.key))
         .min_by_key(|a| {
             let m = co.acc(a.key);
@@ -1428,7 +1452,7 @@ fn like(co: &Company, no: &str) -> &'static chart::Acc {
             // Gleicher Anfang zählt am meisten, danach das nächstkleinere Konto
             (3 - same.min(3), gap < 0, gap.abs())
         })
-        .unwrap_or_else(|| chart::by_key("sonstige"))
+        .unwrap_or(&all[0])
 }
 
 // ---------- DATEV-Format ----------
@@ -1663,6 +1687,9 @@ pub fn recognize(bytes: &[u8], p: &Value) -> Res<Value> {
 /// Führt die Übernahme aus und beschreibt sie. Ob sie bleibt, entscheidet der Aufrufer.
 fn run(c: &Connection, co: &Company, bytes: &[u8], o: &Options) -> Res<Value> {
     let (t, kind) = open(bytes, o)?;
+    if t.format == "DATEV" && !co.land.kann("datev") {
+        return Err(format!("Das ist eine Datei im DATEV-Format. Für Firmen {} lese ich sie nicht, weil ihre Konten und Schlüssel dort nicht gelten. Nimm eine Tabelle als CSV oder Excel.", co.regeln().ort));
+    }
     let mut info = Datev::default();
     let (mut len, mut about) = (4, Value::Null);
     let at;
@@ -1683,12 +1710,24 @@ fn run(c: &Connection, co: &Company, bytes: &[u8], o: &Options) -> Res<Value> {
     let tax_head = mapping.get("tax").copied().flatten().and_then(|i| header.get(i)).map(|h| norm(h)).unwrap_or_default();
     info.bu |= tax_head.contains("schlüssel") || tax_head.starts_with("bu");
     let list: Vec<(usize, Row)> = t.rows.iter().enumerate().skip(at + 1).filter(|(_, r)| r.iter().any(|x| !x.trim().is_empty())).map(|(i, r)| (i + 1, r.clone())).collect();
+    let own = co.regeln().waehrung;
+    let foreign = |c: &str| format!("Der Betrag lautet auf {c}, die Bücher dieser Firma auf {own}. Trage ihn in {own} in die Datei ein.");
+    let mut abroad = vec![];
+    if !info.is && kind != "kontakte" {
+        if let Some(c) = ["amount", "debit", "credit", "saldo"].iter().filter_map(|k| mapping.get(*k).copied().flatten().and_then(|i| header.get(i))).find_map(|h| bank_import::head_currency(h, own)) {
+            return Err(foreign(&c));
+        }
+        abroad = list.iter().filter_map(|(line, r)| bank_import::row_currency(&header, r, own).map(|c| (*line, foreign(&c)))).collect();
+    }
+    let list: Vec<(usize, Row)> = list.into_iter().filter(|(line, _)| !abroad.iter().any(|a| a.0 == *line)).collect();
     let miss = missing(&kind, &mapping);
     let hash: String = Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect();
     let known = row(c, "SELECT created FROM takeovers WHERE company_id=? AND sha256=? AND kind=? AND undone=''", params![co.id, format!("{hash}{}", t.sheet), kind])?;
     exec(c, "INSERT INTO takeovers(company_id, kind, name, format, sha256, created) VALUES(?,?,?,?,?,?)", params![co.id, kind, o.name, t.format, format!("{hash}{}", t.sheet), db::now()])?;
     let id = c.last_insert_rowid();
     let mut x = Run::new(c, co, o, id, len)?;
+    let total = list.len() + abroad.len();
+    abroad.into_iter().for_each(|(line, m)| x.say(line, "fehler", m));
     if miss.is_empty() {
         match kind.as_str() {
             "kontakte" => x.contacts(&list, &mapping, &header)?,
@@ -1715,7 +1754,7 @@ fn run(c: &Connection, co: &Company, bytes: &[u8], o: &Options) -> Res<Value> {
         "In der Datei stehen keine Zeilen zum Übernehmen.".into()
     };
     x.issues.sort_by_key(|i| (match i.level { "fehler" => 0, "doppelt" => 1, _ => 2 }, i.line));
-    exec(c, "UPDATE takeovers SET count=?, debit=?, credit=?, detail_json=? WHERE id=?", params![x.ok as i64, x.debit, x.credit, json!({ "fehler": errors, "doppelt": doubles, "zeilen": list.len() }).to_string(), id])?;
+    exec(c, "UPDATE takeovers SET count=?, debit=?, credit=?, detail_json=? WHERE id=?", params![x.ok as i64, x.debit, x.credit, json!({ "fehler": errors, "doppelt": doubles, "zeilen": total }).to_string(), id])?;
     let sample_head: &[&str] = match kind.as_str() {
         "kontakte" => &["Name", "Art", "Ort", "Konto"],
         "posten" => &["Kontakt", "Art", "Nummer", "Datum", "Fällig", "Offen"],
@@ -1735,7 +1774,7 @@ fn run(c: &Connection, co: &Company, bytes: &[u8], o: &Options) -> Res<Value> {
     let accounts: Vec<Value> = x.unknown.iter().map(|(no, n)| json!({ "no": no, "name": n.name, "like": n.like, "auto": n.auto, "count": uses.get(no) })).collect();
     Ok(json!({
         "id": id, "kind": kind, "title": title(&kind), "format": t.format, "sheets": t.sheets, "sheet": t.sheet, "header": header, "rows": list.iter().take(3).map(|r| &r.1).collect::<Vec<_>>(),
-        "fields": fields, "mapping": mapping, "about": about, "total": list.len(), "count": x.ok, "errors": errors, "duplicates": doubles, "issues": x.issues.iter().take(300).collect::<Vec<_>>(), "more_issues": x.issues.len().saturating_sub(300),
+        "fields": fields, "mapping": mapping, "about": about, "total": total, "count": x.ok, "errors": errors, "duplicates": doubles, "issues": x.issues.iter().take(300).collect::<Vec<_>>(), "more_issues": x.issues.len().saturating_sub(300),
         "debit": x.debit, "credit": x.credit, "accounts": accounts, "sample_head": sample_head, "sample": x.sample, "blocked": blocked, "ask_role": ask_role,
     }))
 }

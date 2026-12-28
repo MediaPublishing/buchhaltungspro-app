@@ -1,7 +1,7 @@
 import { ChevronLeft, ChevronRight, CircleAlert, CircleHelp, Search, X } from 'lucide-react'
 import { createContext, useContext, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
-import { radioKeys, radioTab, useApp, vatStatus, type Account } from './app'
-import { date, eur, MONTHS, money, parseDate, parseMoney, periodLabel, type Period } from './fmt'
+import { radioKeys, radioTab, useApp, type Account } from './app'
+import { date, eur, MONTHS, money, parseDate, parseMoney, periodLabel, zeichen, type Geld, type Period } from './fmt'
 import { keyLabel, mod } from './host'
 
 export const Logo = ({ size = 22 }: { size?: number }) => (
@@ -24,7 +24,7 @@ export const IconButton = ({ label, children, ...p }: { label: string; children:
 export const HelpButton = () => <IconButton className="help-btn" label="Hilfe zu diesem Bildschirm" onClick={() => window.dispatchEvent(new CustomEvent('bp-help', { detail: {} }))}><CircleHelp size={18} /></IconButton>
 
 /** Hinweis, solange kein Prüfbeleg vorliegt. Text und Stand kommen aus dem Rechenkern (pruefstand.rs). */
-export function Unchecked({ id }: { id: 'xrechnung' | 'sepa' | 'datev' | 'steuer2027' | 'chatgpt' | 'openrouter' | 'claude-erweiterung' }) {
+export function Unchecked({ id }: { id: 'xrechnung' | 'sepa' | 'datev' | 'steuer2027' | 'chatgpt' | 'openrouter' | 'claude-erweiterung' | 'zahlung-ch' }) {
   const c = useApp().checks.find((x) => x.id === id)
   return !c || c.checked ? null : <p className="notice" data-check={id}><CircleAlert size={15} />{c.open}</p>
 }
@@ -108,19 +108,21 @@ export function DateInput({ value, onCommit, year, ...p }: InputProps & { value:
     onChange={(e) => setT(e.target.value)} onBlur={(e) => { commit(); p.onBlur?.(e) }} onKeyDown={(e) => { if (e.key === 'Enter' && !mod(e)) commit(); p.onKeyDown?.(e) }} />
 }
 
-export function MoneyInput({ value, onCommit, ...p }: InputProps & { value: number; onCommit: (c: number) => void }) {
-  const [t, setT] = useState(money(value))
+/** `geld` braucht nur der Einstieg, dort ist die Firma noch nicht geöffnet. `fremd` zeigt eine andere Währung als die der Firma. */
+export function MoneyInput({ value, onCommit, geld, fremd, ...p }: InputProps & { value: number; onCommit: (c: number) => void; geld?: Geld; fremd?: string }) {
+  const [t, setT] = useState(money(value, geld))
   const [bad, setBad] = useState(false)
-  useIncoming(value, (v) => { setT(money(v)); setBad(false) })
+  useIncoming(value, (v) => { setT(money(v, geld)); setBad(false) })
   const commit = () => {
-    const c = parseMoney(t)
+    const c = parseMoney(t, geld)
     if (c === null) return setBad(true)
-    setBad(false); setT(money(c))
+    setBad(false); setT(money(c, geld))
     if (c !== value) onCommit(c)
   }
-  const error = bad ? 'Bitte einen Betrag wie 1.234,56 eingeben' : ''
-  return <span className={`money-input ${bad ? 'bad' : ''}`}><input {...useField(error)} {...p} value={t} inputMode="decimal" aria-invalid={bad} title={error || p.title} onFocus={(e) => { e.target.select(); p.onFocus?.(e) }}
-    onChange={(e) => setT(e.target.value)} onBlur={(e) => { commit(); p.onBlur?.(e) }} onKeyDown={(e) => { if (e.key === 'Enter' && !mod(e)) commit(); p.onKeyDown?.(e) }} /><i>€</i></span>
+  const error = bad ? `Bitte einen Betrag wie ${money(123456, geld)} eingeben` : ''
+  const cur = fremd ?? geld?.zeichen ?? zeichen()
+  return <span className={`money-input ${cur.length > 1 ? 'lang' : ''} ${bad ? 'bad' : ''}`}><input {...useField(error)} {...p} value={t} inputMode="decimal" aria-invalid={bad} title={error || p.title} onFocus={(e) => { e.target.select(); p.onFocus?.(e) }}
+    onChange={(e) => setT(e.target.value)} onBlur={(e) => { commit(); p.onBlur?.(e) }} onKeyDown={(e) => { if (e.key === 'Enter' && !mod(e)) commit(); p.onKeyDown?.(e) }} /><i>{cur}</i></span>
 }
 
 export const Select = ({ options, onChange, ...p }: { options: [string, string][]; onChange: (v: string) => void } & Omit<React.SelectHTMLAttributes<HTMLSelectElement>, 'onChange'>) => (
@@ -130,10 +132,8 @@ export const Select = ({ options, onChange, ...p }: { options: [string, string][
 export function TaxSelect({ value, onChange, account, side, ...p }: { value: string; onChange: (v: string) => void; account?: string; side?: 'in' | 'out' } & Omit<React.SelectHTMLAttributes<HTMLSelectElement>, 'onChange' | 'value'>) {
   const { taxes, accounts, company } = useApp()
   const fixed = accounts.find((a) => a.no === account)?.auto
-  // Ohne Vorsteuerabzug stehen die Schlüssel „ohne Abzug“ zur Wahl, sonst die üblichen
-  const status = vatStatus(company)
-  const buy = status === 'regel' ? ['input', 'both'] : ['owed'], sell = status === 'klein' ? ['exempt'] : ['output', 'exempt']
-  const list = taxes.filter((t) => t.code === value || t.code === fixed || t.kind === 'none' || (side !== 'out' && buy.includes(t.kind)) || (side !== 'in' && sell.includes(t.kind)))
+  // Welche Schlüssel zum Steuerstatus passen, sagt der Rechenkern
+  const list = taxes.filter((t) => t.code === value || t.code === fixed || t.kind === 'none' || (company.schluessel.includes(t.code) && side !== (['output', 'exempt'].includes(t.kind) ? 'in' : 'out')))
   return <Select {...p} aria-label="Steuerschlüssel" value={fixed || value} disabled={!!fixed || p.disabled} title={fixed ? 'Dieses Konto bringt seine Steuer fest mit' : taxes.find((t) => t.code === value)?.help} options={list.map((t) => [t.code, t.label])} onChange={onChange} />
 }
 
@@ -198,7 +198,7 @@ export const Segmented = ({ value, options, onChange, label }: { value: string; 
 
 export function PeriodPicker({ only }: { only?: Period['mode'][] }) {
   const { period: p, setPeriod } = useApp()
-  const max = p.mode === 'month' ? 12 : p.mode === 'quarter' ? 4 : 1
+  const LEN = { month: 1, quarter: 3, half: 6, year: 12 }, max = 12 / LEN[p.mode]
   const step = (d: number) => {
     let { idx, year } = p
     idx += d
@@ -206,10 +206,10 @@ export function PeriodPicker({ only }: { only?: Period['mode'][] }) {
     setPeriod({ ...p, idx, year })
   }
   const mode = (m: string) => {
-    const month = p.mode === 'month' ? p.idx : p.mode === 'quarter' ? p.idx * 3 + 2 : 11
-    setPeriod({ mode: m as Period['mode'], year: p.year, idx: m === 'month' ? month : m === 'quarter' ? Math.floor(month / 3) : 0 })
+    const month = (p.idx + 1) * LEN[p.mode] - 1
+    setPeriod({ mode: m as Period['mode'], year: p.year, idx: Math.floor(month / LEN[m as Period['mode']]) })
   }
-  const modes = ([['month', 'Monat'], ['quarter', 'Quartal'], ['year', 'Jahr']] as [Period['mode'], string][]).filter((m) => !only || only.includes(m[0]))
+  const modes = ([['month', 'Monat'], ['quarter', 'Quartal'], ['half', 'Halbjahr'], ['year', 'Jahr']] as [Period['mode'], string][]).filter((m) => (only ? only.includes(m[0]) : m[0] !== 'half' || p.mode === 'half'))
   return (
     <div className="period">
       {modes.length > 1 && <Segmented label="Zeitraum" value={p.mode} options={modes} onChange={mode} />}

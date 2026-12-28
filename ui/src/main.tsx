@@ -1,11 +1,11 @@
-import { Banknote, BookOpenText, Bot, Building2, CalendarCheck, ChartNoAxesColumn, Check, ChevronsUpDown, Coins, Download, FileDown, Files, History, House, Inbox as InboxIcon, ListChecks, Plus, ReceiptText, Search, Settings as Gear, Sparkles, TrendingDown, TrendingUp, Upload, Users, X, CircleHelp, MessageSquareText } from 'lucide-react'
+import { Banknote, BookOpenText, Bot, Building2, CalendarCheck, ChartNoAxesColumn, Check, ChevronsUpDown, Coins, Download, FileDown, Files, History, House, Inbox as InboxIcon, ListChecks, Lock, Plus, ReceiptText, Search, Settings as Gear, Sparkles, TrendingDown, TrendingUp, Upload, Users, X, CircleHelp, MessageSquareText } from 'lucide-react'
 import { StrictMode, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import { AppContext, errText, isTyping, useApp, useKeys, type Account, type Ask, type Ctx, type Tax, type ToastOpts } from './app'
-import { date, eur, plural, today, type Period } from './fmt'
+import { AppContext, errText, isTyping, kannLand, useApp, useKeys, type Account, type Ask, type Ctx, type Land, type ToastOpts } from './app'
+import { date, eur, plural, setGeld, today, type Period } from './fmt'
 import { call, companyId, DEVICE, init, keyLabel, mod, pickFolder, reveal, setCompanyId, SHOW_FILE, start, toB64, viewReady, type Found, type Json } from './host'
 import './styles.css'
-import { Button, DateInput, Field, giveBack, IconButton, Logo, Modal } from './ui'
+import { Button, DateInput, Empty, Field, giveBack, IconButton, Logo, Modal, Page } from './ui'
 import { Bank, ImportDialog, Tasks } from './views/Bank'
 import { Cash } from './views/Cash'
 import { Chat } from './views/Chat'
@@ -36,10 +36,16 @@ const NAV2: [string, string, typeof House][] = [['cash', 'Kasse', Coins], ['plan
 const PROPOSALS: [string, string, typeof House] = ['vorschlaege', 'Vorschläge', Sparkles]
 /** Steht nur in der Leiste, wenn ein AI-Anbieter gewählt ist */
 const CHAT: [string, string, typeof House] = ['chat', 'AI-Chat', Bot]
+/** Bereiche der Leiste im Land der Firma: Was es dort nicht gibt, fehlt, und die Kasse heißt, wie sie dort heißt */
+const bereiche = (list: typeof NAV, l: Land) => list.filter(([id]) => id !== 'invoices' || kannLand(l, 'rechnungen')).map(([id, label, Icon]): (typeof NAV)[number] => [id, id === 'cash' ? l.worte.kasse : label, Icon])
+/** Funktionen, ohne die ein Bildschirm im Land gesperrt ist. Der Rechenkern sperrt dieselben Aufrufe. */
+const NUR_MIT: Record<string, string> = { invoices: 'rechnungen', invoice: 'rechnungen', recurring: 'rechnungen', pay: 'sepa' }
 const PARENT: Record<string, string> = { doc: 'docs', invoice: 'invoices', recurring: 'invoices', pay: 'bank', umstieg: 'settings' }
 
 function CompanyMenu() {
-  const { company, companies, switchCompany, newCompany } = useApp()
+  const { company, companies, laender, switchCompany, newCompany } = useApp()
+  // Bei Firmen in mehreren Ländern steht das Land dabei
+  const rahmen = (c: Json) => { const l = laender.find((x) => x.id === c.land); return l && l.rahmen.length < 2 ? l.name : c.chart }
   const [open, setOpen] = useState(false)
   const box = useRef<HTMLDivElement>(null)
   useEffect(() => {
@@ -60,8 +66,8 @@ function CompanyMenu() {
   }
   return (
     <div className="company" ref={box} onKeyDown={keys}>
-      <button type="button" aria-label={`Firma wechseln, aktuell ${company.name}`} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)}><Logo size={28} /><span><b>{company.name}</b><small>{company.chart}{company.is_demo ? ' · Demo' : ''}</small></span><ChevronsUpDown size={14} /></button>
-      {open && <ul className="menu" role="menu" aria-label="Firmen">{companies.map((c) => <li key={c.id} role="none"><button type="button" role="menuitemradio" aria-checked={c.id === company.id} tabIndex={-1} onClick={() => { shut(); if (c.id !== company.id) switchCompany(c.id).catch(() => undefined) }}><Building2 size={15} /><span>{c.name}<small>{c.chart}</small></span>{c.id === company.id && <Check size={15} />}</button></li>)}
+      <button type="button" aria-label={`Firma wechseln, aktuell ${company.name}`} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)}><Logo size={28} /><span><b>{company.name}</b><small>{rahmen(company)}{company.is_demo ? ' · Demo' : ''}</small></span><ChevronsUpDown size={14} /></button>
+      {open && <ul className="menu" role="menu" aria-label="Firmen">{companies.map((c) => <li key={c.id} role="none"><button type="button" role="menuitemradio" aria-checked={c.id === company.id} tabIndex={-1} onClick={() => { shut(); if (c.id !== company.id) switchCompany(c.id).catch(() => undefined) }}><Building2 size={15} /><span>{c.name}<small>{rahmen(c)}</small></span>{c.id === company.id && <Check size={15} />}</button></li>)}
         <li className="sep" role="none"><button type="button" role="menuitem" tabIndex={-1} onClick={() => { shut(); newCompany() }}><Plus size={15} /><span>Neue Firma</span></button></li></ul>}
     </div>
   )
@@ -70,7 +76,7 @@ function CompanyMenu() {
 const KIND: Record<string, string> = { beleg: 'Beleg', zahlung: 'Zahlung', kontakt: 'Kontakt', rechnung: 'Rechnung', konto: 'Konto', buchung: 'Buchung', aktion: 'Aktion', bereich: 'Gehe zu', hilfe: 'Hilfe' }
 
 function Palette({ onClose, help }: { onClose: () => void; help: () => void }) {
-  const { go, openImport, newCompany, setPeriod, uploadFolder } = useApp()
+  const { go, openImport, newCompany, setPeriod, uploadFolder, land, kann } = useApp()
   const [q, setQ] = useState('')
   const [hits, setHits] = useState<Json[]>([])
   const [i, setI] = useState(0)
@@ -79,22 +85,22 @@ function Palette({ onClose, help }: { onClose: () => void; help: () => void }) {
   const prev = useRef(document.activeElement as HTMLElement | null)
   useEffect(() => { const p = prev.current; return () => { giveBack(p) } }, [])
   const actions = useMemo(() => [
-    ...[...NAV, ...NAV2].map(([id, l]) => ({ title: l, kind: 'bereich', run: () => go(id) })),
-    { title: 'Neue Rechnung schreiben', run: () => go('invoice', { kind: 'rechnung' }) }, { title: 'Neues Angebot schreiben', run: () => go('invoice', { kind: 'angebot' }) }, { title: 'Kontoauszug importieren', run: () => openImport() },
-    { title: 'Lieferantenrechnungen bezahlen', run: () => go('pay') }, { title: 'Wiederkehrende Rechnung anlegen', run: () => go('recurring', { new: true }) }, { title: 'Kasse zählen', run: () => go('cash', { count: true }) }, { title: 'Sicherung einrichten oder prüfen', run: () => go('settings', { tab: 'daten' }) },
+    ...bereiche([...NAV, ...NAV2], land).map(([id, l]) => ({ title: l, kind: 'bereich', run: () => go(id) })),
+    ...(kann('rechnungen') ? [{ title: 'Neue Rechnung schreiben', run: () => go('invoice', { kind: 'rechnung' }) }, { title: 'Neues Angebot schreiben', run: () => go('invoice', { kind: 'angebot' }) }] : []), { title: 'Kontoauszug importieren', run: () => openImport() },
+    ...(kann('sepa') ? [{ title: 'Lieferantenrechnungen bezahlen', run: () => go('pay') }] : []), ...(kann('rechnungen') ? [{ title: 'Wiederkehrende Rechnung anlegen', run: () => go('recurring', { new: true }) }] : []), { title: 'Kasse zählen', run: () => go('cash', { count: true }) }, { title: 'Sicherung einrichten oder prüfen', run: () => go('settings', { tab: 'daten' }) },
     { title: 'Neuer Kontakt', run: () => go('contacts', { new: true }) }, { title: 'Buchung von Hand', run: () => go('journal', { manual: true }) }, { title: 'Zeitraum festschreiben', run: () => go('journal', { lock: true }) },
-    ...([['euer', 'EÜR'], ['bwa', 'BWA'], ['susa', 'Summen- und Saldenliste'], ['ustva', 'Umsatzsteuer-Voranmeldung'], ['op', 'Offene Posten'], ['zm', 'Zusammenfassende Meldung']] as const).map(([id, l]) => ({ title: l, run: () => go('reports', { id }) })),
+    ...land.berichte.filter(([id]) => !['journal', 'kasse'].includes(id)).map(([id, l, titel]) => ({ title: id === land.steuerbericht ? land.worte.meldung : ['susa', 'zm'].includes(id) ? titel : l, run: () => go('reports', { id }) })),
     { title: 'Ganzen Ordner mit Belegen einlesen', run: uploadFolder }, { title: 'Vorschläge der AI prüfen', run: () => go('vorschlaege') }, { title: 'AI-Chat öffnen', run: () => go('chat') }, { title: 'AI-Zugriff einrichten', run: () => go('settings', { tab: 'ai' }) },
     { title: 'Umstieg: Daten aus einem anderen Programm übernehmen', run: () => go('umstieg') }, { title: 'Hilfe und häufige Fragen', run: () => openHelp() },
     { title: 'Neue Firma', run: newCompany }, { title: 'Tastaturkürzel anzeigen', run: help }, { title: 'Fehler melden', run: () => openReport('fehler') }, { title: 'Idee vorschlagen', run: () => openReport('idee') },
-  ], [go, openImport, newCompany, uploadFolder, help])
+  ], [go, openImport, newCompany, uploadFolder, help, land, kann])
   useEffect(() => {
     let live = true
     const t = setTimeout(() => { if (q.trim().length > 1) call('search', { q }).then((r) => live && setHits(r), () => live && setHits([])); else setHits([]) }, 120)
     return () => { live = false; clearTimeout(t) }
   }, [q])
   const found = actions.filter((a) => q.trim() && a.title.toLowerCase().includes(q.trim().toLowerCase())).slice(0, 4)
-  const faq = q.trim().length > 2 ? searchFaq(q).slice(0, 3).map((f) => ({ kind: 'hilfe', id: f.id, title: f.frage, run: () => openHelp(f.id) })) : []
+  const faq = q.trim().length > 2 ? searchFaq(q, land).slice(0, 3).map((f) => ({ kind: 'hilfe', id: f.id, title: f.frage, run: () => openHelp(f.id) })) : []
   const rows: Json[] = q.trim() ? [...found.map((a) => ({ kind: 'aktion', ...a })), ...hits, ...faq] : actions.map((a) => ({ kind: 'aktion', ...a }))
   useEffect(() => setI(0), [q, hits])
   useEffect(() => { ul.current?.children[i]?.scrollIntoView({ block: 'nearest' }) }, [i])
@@ -151,7 +157,13 @@ function AskDialog({ a, done }: { a: Ask; done: (r: false | string) => void }) {
 }
 
 interface Toast extends ToastOpts { id: number; text: string }
-interface Boot { companies: Json[]; settings: Record<string, string>; lists: Json }
+interface Boot { companies: Json[]; settings: Record<string, string>; lists: Json; land_vorgabe: string }
+
+/** Zeigt statt des Bildschirms, dass es die Funktion im Land der Firma noch nicht gibt */
+function Gesperrt() {
+  const { land, go } = useApp()
+  return <Page title="Noch nicht verfügbar"><Empty icon={<Lock size={30} />} title={`Für Firmen ${land.ort} gibt es das noch nicht`} action={<Button onClick={() => go('home')}>Zur Übersicht</Button>}>Rechnungen schreibst du vorerst in einem anderen Programm. Lade sie danach als Beleg hoch, dann sind sie gebucht wie jede andere Einnahme.</Empty></Page>
+}
 
 /** Eine XML-Datei kann eine E-Rechnung oder ein Kontoauszug sein. Das entscheidet das Wurzelelement. */
 const isInvoice = async (f: File) => /\.xml$/i.test(f.name) && /<(\w+:)?(CrossIndustryInvoice|Invoice|CreditNote)[\s>]/.test(await f.slice(0, 8192).text())
@@ -183,6 +195,11 @@ function Shell({ boot, first }: { boot: Boot; first: { id: number; accounts: Acc
   const [counts, setCounts] = useState(first.counts)
   const [vault, setVault] = useState(first.vault)
   const company = companies.find((c) => c.id === cid) ?? companies[0]
+  const laender = boot.lists.laender as Land[], land = laender.find((l) => l.id === company.land) ?? laender[0]
+  // Vor allem anderen, damit jeder Betrag in diesem Durchgang die Währung der Firma trägt
+  setGeld(land)
+  const kann = useCallback((f: string) => kannLand(land, f), [land])
+  const leiste = useMemo(() => [bereiche(NAV, land), bereiche(NAV2, land)], [land])
   const [[view, params, nav], setView] = useState<[string, Json, number]>(() => [...parseView(first.view || start.view || 'home'), 0])
   const [period, setPeriod] = useState<Period>(() => lastMonth(company))
   const [tick, setTick] = useState(0)
@@ -339,10 +356,10 @@ function Shell({ boot, first }: { boot: Boot; first: { id: number; accounts: Acc
     else if (mod(e) && !e.altKey && !(e.metaKey && e.ctrlKey)) {
       const k = e.key.toLowerCase()
       if (k === 'k' || k === 'f') { e.preventDefault(); setOverlay('palette') }
-      else if (/^[1-9]$/.test(k)) { e.preventDefault(); go(NAV[+k - 1][0]) }
+      else if (/^[1-9]$/.test(k)) { e.preventDefault(); const n = leiste[0][+k - 1]; if (n) go(n[0]) }
       else if (k === 'o') { e.preventDefault(); picker.current?.click() }
       else if (k === 'i') { e.preventDefault(); openImport() }
-      else if (k === 'n') { e.preventDefault(); go('invoice', { kind: 'rechnung' }) }
+      else if (k === 'n') { e.preventDefault(); if (kann('rechnungen')) go('invoice', { kind: 'rechnung' }) }
       else if (k === ',') { e.preventDefault(); go('settings') }
       else if (k === 'z' && !e.shiftKey && !isTyping(e)) { const t = [...toasts].reverse().find((x) => x.action?.label === 'Rückgängig'); if (t) { e.preventDefault(); setToasts((l) => l.filter((x) => x.id !== t.id)); t.action!.run() } }
     } else if (e.key === '?' && !isTyping(e)) { e.preventDefault(); setOverlay('help') }
@@ -365,8 +382,8 @@ function Shell({ boot, first }: { boot: Boot; first: { id: number; accounts: Acc
     runTest()
   }, [toast])
 
-  const ctx: Ctx = { company, companies, settings, setSetting, accounts, taxes: boot.lists.taxes as Tax[], checks: boot.lists.checks, counts, vault, period, setPeriod, view, params, go, bump, tick, toast, ask, switchCompany, upload, uploadFolder, openImport, newCompany }
-  const View = VIEWS[view] ?? Home
+  const ctx: Ctx = { company, companies, settings, setSetting, accounts, taxes: land.steuer, land, laender, landVorgabe: boot.land_vorgabe, kann, waehrungen: boot.lists.waehrungen, checks: boot.lists.checks, counts, vault, period, setPeriod, view, params, go, bump, tick, toast, ask, switchCompany, upload, uploadFolder, openImport, newCompany }
+  const View = NUR_MIT[view] && !kann(NUR_MIT[view]) ? Gesperrt : VIEWS[view] ?? Home
   const item = ([id, label, Icon]: (typeof NAV)[number], n?: number) => {
     const c = id === 'inbox' ? counts.documents : id === 'tasks' ? counts.transactions : id === 'vorschlaege' ? counts.proposals : 0
     const on = (PARENT[view] ?? view) === id
@@ -379,7 +396,7 @@ function Shell({ boot, first }: { boot: Boot; first: { id: number; accounts: Acc
           <div className="drag" data-tauri-drag-region />
           <CompanyMenu />
           <button type="button" className="find" onClick={() => setOverlay('palette')}><Search size={15} /><span>Suchen</span><kbd>{keyLabel('⌘K')}</kbd></button>
-          <nav aria-label="Bereiche">{NAV.map((n, i) => item(n, i + 1))}{(counts.proposals > 0 || view === 'vorschlaege') && item(PROPOSALS)}{(!!settings['ki:anbieter'] || view === 'chat') && item(CHAT)}<hr />{NAV2.map((n) => item(n))}</nav>
+          <nav aria-label="Bereiche">{leiste[0].map((n, i) => item(n, i + 1))}{(counts.proposals > 0 || view === 'vorschlaege') && item(PROPOSALS)}{(!!settings['ki:anbieter'] || view === 'chat') && item(CHAT)}<hr />{leiste[1].map((n) => item(n))}</nav>
           <i className="grow" />
           {company.is_demo === 1 ? <DemoNote /> : <NextStep />}
           <VaultNote />
@@ -396,7 +413,7 @@ function Shell({ boot, first }: { boot: Boot; first: { id: number; accounts: Acc
       {overlay === 'help' && <Modal size="big" title="Tastaturkürzel" onClose={() => setOverlay('')}><Shortcuts /></Modal>}
       {overlay === 'guide' && <HelpDialog key={topic} view={view} faq={topic} shortcuts={() => setOverlay('help')} onClose={() => setOverlay('')} />}
       {overlay === 'update' && found && <UpdateDialog found={found} onClose={() => setOverlay('')} onDone={() => setUpdated(true)} />}
-      {overlay === 'wizard' && <Start onClose={() => setOverlay('')} onDone={async (id, files, demo) => { await switchCompany(id); if (demo) go('inbox'); if (files.length) upload(files) }} />}
+      {overlay === 'wizard' && <Start laender={laender} vorgabe={boot.land_vorgabe} onClose={() => setOverlay('')} onDone={async (id, files, demo) => { await switchCompany(id); if (demo) go('inbox'); if (files.length) upload(files) }} />}
       <UpdateAsk store={store} />
       {question && <AskDialog key={question.a.title} a={question.a} done={question.done} />}
       {drag && <div className="drop-over"><div><Upload size={40} /><h2>Hier loslassen</h2><p>{view === 'umstieg' ? 'Ich erkenne, was darin steckt, und zeige dir alles zur Prüfung.' : 'PDF, Fotos und E-Rechnungen landen im Belegeingang, CSV und CAMT.053 beim Bankimport.'}</p></div></div>}
@@ -421,11 +438,11 @@ function Root() {
   const [ready, setReady] = useState<Json | null>(null)
   const [error, setError] = useState('')
   const [slow, setSlow] = useState(false)
-  const [fresh, setFresh] = useState(false)
+  const [fresh, setFresh] = useState<Boot | null>(null)
   const open = useCallback(async (want?: number, view?: string, files?: File[]) => {
     if (want) await call('setting.set', { key: 'company', value: String(want) })
     const boot = await call<Boot>('bootstrap')
-    if (!boot.companies.length) return setFresh(true)
+    if (!boot.companies.length) return setFresh(boot)
     const id = boot.companies.find((c) => String(c.id) === boot.settings.company)?.id ?? boot.companies[0].id
     setCompanyId(id)
     const [accounts, counts, vault] = await Promise.all([call<Account[]>('accounts'), call('counts'), call('vault.status')])
@@ -439,7 +456,7 @@ function Root() {
   }, [open])
   useEffect(() => { if (fresh) { runTest(); if (start.check && !start.script) setTimeout(viewReady, 400) } }, [fresh])
   if (ready) return <Shell {...ready} />
-  if (fresh) return <Start first onDone={(id, files, demo) => open(id, demo ? 'inbox' : 'home', files)} />
+  if (fresh) return <Start first laender={fresh.lists.laender} vorgabe={fresh.land_vorgabe} onDone={(id, files, demo) => open(id, demo ? 'inbox' : 'home', files)} />
   return <div className="splash" data-tauri-drag-region><Logo size={56} />{error ? <><h1>Der Start hat nicht geklappt</h1><p>{error}</p><Button onClick={() => openReport('fehler')}>Fehler melden</Button></> : slow && <><h1>Einen Moment</h1><p>Ich öffne deine Buchhaltung.</p></>}</div>
 }
 

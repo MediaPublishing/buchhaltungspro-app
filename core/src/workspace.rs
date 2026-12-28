@@ -2,7 +2,9 @@
 use crate::{
     chart,
     db::{self, audit, de, exec, int, row, rows, text, Company, NewEntry, Res},
-    documents, extract, matching,
+    documents, extract,
+    land::{self, Land},
+    matching,
     money::{self, Cents},
     posting::{self, Posting, Side, Split},
     reports, suggest, tax,
@@ -17,15 +19,22 @@ fn s(v: &Value, k: &str) -> String {
 // ---------- Firmen ----------
 
 pub fn companies(c: &Connection) -> Res<Vec<Value>> {
-    rows(
+    let mut out = rows(
         c,
         "SELECT c.*, (SELECT MAX(date) FROM entries e WHERE e.company_id=c.id) last_activity, (SELECT COUNT(*) FROM entries e WHERE e.company_id=c.id) entries FROM companies c ORDER BY c.id",
         &[],
-    )
+    )?;
+    for v in &mut out {
+        let co = db::company(c, v["id"].as_i64().unwrap_or(0))?;
+        v["status"] = json!(co.status());
+        v["schluessel"] = json!(co.waehlbar());
+        v["kapital"] = json!(co.form() == "J");
+    }
+    Ok(out)
 }
 
 const COMPANY_FIELDS: &[&str] = &[
-    "name", "legal_form", "owner", "street", "zip", "city", "country", "tax_no", "vat_id", "email", "phone", "iban", "bic", "bank_name", "vat_method", "vat_period", "vat_exempt", "datev_berater", "datev_mandant", "invoice_prefix",
+    "name", "legal_form", "owner", "street", "zip", "city", "country", "tax_no", "vat_id", "email", "phone", "iban", "bic", "bank_name", "vat_method", "vat_period", "vat_exempt", "vat_mode", "datev_berater", "datev_mandant", "invoice_prefix",
 ];
 
 fn check_company(p: &Value) -> Res<()> {
@@ -55,10 +64,20 @@ pub fn create_company(c: &Connection, p: &Value) -> Res<i64> {
     if name.is_empty() {
         return Err("Bitte gib der Firma einen Namen.".into());
     }
-    let chart_name = if s(p, "chart") == "SKR04" { "SKR04" } else { "SKR03" };
-    exec(c, "INSERT INTO companies(name, chart, created) VALUES(?,?,?)", params![name, chart_name, db::now()])?;
+    // Das Land kommt nur aus diesem Feld, nie aus der Anschrift
+    let wahl = s(p, "land");
+    let land = if wahl.is_empty() { Land::De } else { Land::von(&wahl).ok_or("Dieses Land kennt die App nicht.")? };
+    let r = land.regeln();
+    let chart_name = match s(p, "chart") {
+        x if x.is_empty() => r.rahmen[0].0,
+        x => r.rahmen.iter().map(|k| k.0).find(|k| *k == x).ok_or_else(|| format!("Den Kontenrahmen {x} gibt es für Firmen {} nicht.", r.ort))?,
+    };
+    exec(c, "INSERT INTO companies(name, chart, land, legal_form, created) VALUES(?,?,?,?,?)", params![name, chart_name, land.id(), s(p, "legal_form"), db::now()])?;
     let id = c.last_insert_rowid();
-    db::seed_accounts(c, id, chart_name)?;
+    if !wahl.is_empty() {
+        exec(c, "UPDATE companies SET country=?, vat_method=?, vat_period=? WHERE id=?", params![land.id(), r.vorgabe_methode, r.vorgabe_periode, id])?;
+    }
+    db::seed_accounts(c, &db::company(c, id)?)?;
     update_company(c, id, p)?;
     audit(c, id, "angelegt", "firma", id, &format!("Firma „{name}“ mit {chart_name} angelegt"), Value::Null)?;
     Ok(id)
@@ -67,20 +86,26 @@ pub fn create_company(c: &Connection, p: &Value) -> Res<i64> {
 pub fn update_company(c: &Connection, id: i64, p: &Value) -> Res<()> {
     check_company(p)?;
     let before = row(c, "SELECT * FROM companies WHERE id=?", params![id])?.ok_or("Firma nicht gefunden.")?;
-    if let Some(x) = p["vat_exempt"].as_str().filter(|x| !x.is_empty()) {
-        if !tax::EXEMPTIONS.iter().any(|e| e.0 == x) {
-            return Err("Diese Steuerbefreiung kennt die App nicht.".into());
-        }
-        if p["small_business"].as_bool() == Some(true) {
-            return Err("Bitte wähle entweder Kleinunternehmer oder eine Steuerbefreiung nach § 4 UStG.".into());
-        }
+    let co = db::company(c, id)?;
+    let r = co.regeln();
+    if p["land"].as_str().is_some_and(|x| x != r.id) {
+        return Err("Das Land änderst du mit einem eigenen Schritt, weil dabei Konten und Steuerstatus neu entstehen.".into());
     }
-    // Kleinunternehmer und Befreiung schließen sich aus, die neue Angabe löst die alte ab
     let mut p = p.clone();
+    pruefe_status(&co, &p)?;
+    // Die Antworten zur Steuer schließen sich aus, die neue Angabe löst die alte ab
     if p["small_business"].as_bool() == Some(true) {
         p["vat_exempt"] = json!("");
     } else if p["vat_exempt"].as_str().is_some_and(|x| !x.is_empty()) {
         p["small_business"] = json!(false);
+    }
+    if let Some(u) = p["vat_id"].as_str().filter(|u| *u != co.vat_id) {
+        p["vat_id"] = json!(co.land.uid(u)?);
+    }
+    // Der Zeitraum folgt dem Status, zum Beispiel halbjährlich mit Saldosteuersatz
+    let mode = p["vat_mode"].as_str().unwrap_or(&co.vat_mode).to_string();
+    if r.status.iter().any(|x| x.0 == "saldo") && (p["vat_mode"].is_string() || p["vat_period"].is_string()) {
+        p["vat_period"] = json!(co.land.periode(&mode, p["vat_period"].as_str().unwrap_or(&co.vat_period)));
     }
     let p = &p;
     let mut changed = vec![];
@@ -101,11 +126,34 @@ pub fn update_company(c: &Connection, id: i64, p: &Value) -> Res<()> {
             changed.push(json!({ "field": "small_business", "from": word(was), "to": word(b) }));
         }
     }
-    let status = |v: &Value| (v["small_business"].as_i64() == Some(1), v["vat_exempt"].as_str().unwrap_or("").to_string());
-    let after = row(c, "SELECT small_business, vat_exempt FROM companies WHERE id=?", params![id])?.unwrap_or_default();
-    if status(&after) != status(&before) {
+    if p.get("gwg_limit").is_some() {
+        // Eine eigene Grenze gibt es nur, wo das Gesetz keine nennt
+        let n = p["gwg_limit"].as_i64().filter(|n| *n > 0);
+        if r.grenzen.gwg.is_some() || n.is_some_and(|n| n > 10_000_000) {
+            return Err(if r.grenzen.gwg.is_some() { "Diese Grenze legt in deinem Land das Gesetz fest." } else { "Diese Grenze ist zu hoch. Bitte prüfe den Betrag." }.into());
+        }
+        if n != co.gwg_limit {
+            exec(c, "UPDATE companies SET gwg_limit=? WHERE id=?", params![n, id])?;
+            let word = |x: Option<i64>| x.map_or("keine".to_string(), |x| co.geld(x));
+            changed.push(json!({ "field": "gwg_limit", "from": word(co.gwg_limit), "to": word(n) }));
+        }
+    }
+    if p["saldo"].is_object() {
+        co.land.braucht("steuersaetze_saldo")?;
+        let neu = crate::auswertung_ch::saldo_pruefen(c, &co, &p["saldo"])?;
+        if neu != co.saldo {
+            exec(c, "UPDATE companies SET saldo_json=? WHERE id=?", params![neu.to_string(), id])?;
+            changed.push(json!({ "field": "saldo", "from": co.saldo.to_string(), "to": neu.to_string() }));
+        }
+    }
+    let after = db::company(c, id)?;
+    if after.form() != co.form() {
+        neue_form(c, &co, &after)?;
+    }
+    let status = |x: &Company| (x.small_business, x.vat_exempt.clone(), x.vat_mode.clone());
+    if status(&after) != status(&co) {
         // Gelernte Regeln und offene Belege sofort nach dem neuen Status vorschlagen
-        let co = db::company(c, id)?;
+        let co = after;
         suggest::realign(c, &co)?;
         for d in rows(c, "SELECT id FROM documents WHERE company_id=? AND status='neu'", params![id])? {
             documents::resuggest(c, &co, d["id"].as_i64().unwrap_or(0))?;
@@ -129,6 +177,138 @@ pub fn update_company(c: &Connection, id: i64, p: &Value) -> Res<()> {
         audit(c, id, "geändert", "firma", id, "Firmendaten geändert", json!(changed))?;
     }
     Ok(())
+}
+
+/// Steuerstatus, Methode und Zeitraum müssen zum Land gehören.
+fn pruefe_status(co: &Company, p: &Value) -> Res<()> {
+    let r = co.regeln();
+    let kennt = |x: &str| r.status.iter().any(|s| s.0 == x);
+    let fehlt = || Err(format!("Diesen Steuerstatus gibt es für Firmen {} nicht.", r.ort));
+    let klein = p["small_business"].as_bool() == Some(true);
+    if klein && !kennt("klein") {
+        return fehlt();
+    }
+    if let Some(x) = p["vat_exempt"].as_str().filter(|x| !x.is_empty()) {
+        if !kennt("befreit") {
+            return fehlt();
+        }
+        // Ohne feste Liste trägt der Nutzer die Ziffer selbst ein
+        let frei = r.befreiungen.is_empty() && (x == "andere" || x.len() <= 8 && x.starts_with(|c: char| c.is_ascii_digit()) && x.chars().all(|c| c.is_ascii_alphanumeric()));
+        if !frei && !r.befreiungen.iter().any(|e| e.0 == x) {
+            return Err(if r.befreiungen.is_empty() { "Trage nur die Ziffer aus § 6 Abs. 1 UStG ein, zum Beispiel 19." } else { "Diese Steuerbefreiung kennt die App nicht." }.into());
+        }
+        if klein {
+            return Err("Bitte wähle entweder Kleinunternehmer oder eine Steuerbefreiung.".into());
+        }
+    }
+    if p["vat_mode"].as_str().is_some_and(|x| !x.is_empty() && !kennt(x)) {
+        return fehlt();
+    }
+    // Was schon gespeichert ist, bleibt gültig
+    let neu = |k: &str, was: &str| p[k].as_str().filter(|x| *x != was).map(String::from);
+    if neu("vat_method", &co.vat_method).is_some_and(|x| !r.methoden.iter().any(|m| m.0 == x)) {
+        return Err("Diese Besteuerungsart kennt die App nicht.".into());
+    }
+    if neu("vat_period", &co.vat_period).is_some_and(|x| !r.perioden.iter().any(|m| m.0 == x)) {
+        return Err(format!("Diesen Zeitraum gibt es für Firmen {} nicht.", r.ort));
+    }
+    Ok(())
+}
+
+/// Neue Rechtsform: Wo das Eigenkapital je Form andere Konten hat, werden sie getauscht, solange sie leer sind.
+fn neue_form(c: &Connection, alt: &Company, neu: &Company) -> Res<()> {
+    let keys: Vec<&str> = alt.regeln().konten.iter().filter(|a| a.form == alt.form()).map(|a| a.key).collect();
+    if keys.is_empty() {
+        return Ok(());
+    }
+    for k in &keys {
+        let used = int(c, "SELECT COUNT(*) FROM lines l JOIN entries e ON e.id=l.entry_id WHERE e.company_id=? AND l.account=?", params![alt.id, alt.acc(k)])?;
+        if used > 0 {
+            return Err(format!("Auf dem Konto {} {} liegen Buchungen. Bei einer Kapitalgesellschaft ist das Eigenkapital anders gegliedert als bei einem Einzelunternehmen, deshalb lässt sich die Rechtsform nicht mehr umstellen. Leg für die neue Form eine neue Firma an.",
+                alt.acc(k), db::account_name(c, alt.id, &alt.acc(k))?));
+        }
+    }
+    for k in &keys {
+        exec(c, "DELETE FROM accounts WHERE company_id=? AND key=? AND custom=0", params![alt.id, k])?;
+    }
+    db::seed_accounts(c, neu)
+}
+
+// ---------- Land der Firma ----------
+
+/// Was gegen einen Wechsel des Landes spricht. Leer heißt: Die Firma ist noch unbenutzt.
+fn land_sperre(c: &Connection, co: &Company) -> Res<Vec<String>> {
+    let mut out = vec![];
+    for (sql, eins, viele) in [
+        ("entries WHERE company_id=? AND kind<>'eroeffnung'", "eine Buchung", "Buchungen"),
+        ("entries WHERE company_id=? AND kind='eroeffnung'", "ein gebuchter Anfangsbestand", "gebuchte Anfangsbestände"),
+        ("documents WHERE company_id=?", "ein Beleg", "Belege"),
+        ("invoices WHERE company_id=?", "eine Rechnung oder ein Angebot", "Rechnungen und Angebote"),
+        ("transactions WHERE company_id=?", "ein Bankumsatz", "Bankumsätze"),
+        ("takeovers WHERE company_id=? AND undone=''", "ein Umstieg mit übernommenen Daten", "Umstiege mit übernommenen Daten"),
+        ("recurring WHERE company_id=?", "eine wiederkehrende Rechnung", "wiederkehrende Rechnungen"),
+        ("plan_items WHERE company_id=?", "ein geplanter Posten", "geplante Posten"),
+        ("cash_counts WHERE company_id=?", "eine Kassenzählung", "Kassenzählungen"),
+        ("ai_proposals WHERE company_id=? AND status='offen'", "ein offener AI-Vorschlag", "offene AI-Vorschläge"),
+    ] {
+        match int(c, &format!("SELECT COUNT(*) FROM {sql}"), params![co.id])? {
+            0 => {}
+            1 => out.push(eins.to_string()),
+            n => out.push(format!("{n} {viele}")),
+        }
+    }
+    Ok(out)
+}
+
+/// Sagt vor dem Wechsel, was sich ändert oder was ihn verhindert.
+pub fn land_vorschau(c: &Connection, co: &Company, land: &str) -> Res<Value> {
+    let neu = Land::von(land).ok_or("Dieses Land kennt die App nicht.")?;
+    let (r, gruende) = (neu.regeln(), land_sperre(c, co)?);
+    let sperre = (!gruende.is_empty()).then(|| format!("Das Land lässt sich nicht mehr ändern, in dieser Firma gibt es schon: {}. Konten, Steuerschlüssel und Währung passen dann nicht mehr. Lege für das andere Land eine neue Firma an.", gruende.join(", ")));
+    let eigene = int(c, "SELECT COUNT(*) FROM accounts WHERE company_id=? AND custom=1", params![co.id])?;
+    let regeln = int(c, "SELECT COUNT(*) FROM rules WHERE company_id=?", params![co.id])?;
+    let mut weg = vec![];
+    if eigene > 0 {
+        weg.push(if eigene == 1 { "dein eigenes Konto".to_string() } else { format!("deine {eigene} eigenen Konten") });
+    }
+    if regeln > 0 {
+        weg.push(if regeln == 1 { "die gelernte Regel".to_string() } else { format!("die {regeln} gelernten Regeln") });
+    }
+    let text = format!(
+        "Die Firma rechnet dann in {} mit den Regeln für {}: Konten, Kontenrahmen und Steuerstatus entstehen neu, Steuernummer und {} werden geleert{}.",
+        r.waehrung, if r.vorn { "die Schweiz" } else { r.name }, co.regeln().worte.uid, if weg.is_empty() { String::new() } else { format!(", {} {}", weg.join(" und "), if weg.len() == 1 && eigene + regeln == 1 { "entfällt" } else { "entfallen" }) }
+    );
+    Ok(json!({ "von": co.land.id(), "nach": neu.id(), "gleich": neu == co.land, "sperre": sperre, "text": text }))
+}
+
+/// Stellt eine unbenutzte Firma auf ein anderes Land um. Läuft in der Transaktion des Aufrufers, ein Fehler hinterlässt nichts.
+pub fn land_wechseln(c: &Connection, co: &Company, land: &str) -> Res<()> {
+    let v = land_vorschau(c, co, land)?;
+    if let Some(x) = v["sperre"].as_str() {
+        return Err(x.into());
+    }
+    let neu = Land::von(land).unwrap_or_default();
+    if neu == co.land {
+        return Ok(());
+    }
+    let r = neu.regeln();
+    let banken = rows(c, "SELECT b.id, a.key FROM bank_accounts b JOIN accounts a ON a.company_id=b.company_id AND a.no=b.account WHERE b.company_id=?", params![co.id])?;
+    exec(c, "DELETE FROM rules WHERE company_id=?", params![co.id])?;
+    exec(c, "DELETE FROM accounts WHERE company_id=?", params![co.id])?;
+    // Die Rechtsform bleibt, wenn es sie dort auch gibt
+    let form = r.formen.iter().find(|f| f.0 == co.legal_form).map_or("Einzelunternehmen", |f| f.0);
+    exec(
+        c,
+        "UPDATE companies SET land=?, chart=?, legal_form=?, vat_method=?, vat_period=?, small_business=0, vat_exempt='', vat_mode='', gwg_limit=NULL, saldo_json='{}', tax_no='', vat_id='', datev_berater='', datev_mandant='' WHERE id=?",
+        params![r.id, r.rahmen[0].0, form, r.vorgabe_methode, r.vorgabe_periode, co.id],
+    )?;
+    let co_neu = db::company(c, co.id)?;
+    db::seed_accounts(c, &co_neu)?;
+    for b in banken {
+        exec(c, "UPDATE bank_accounts SET account=? WHERE id=?", params![co_neu.acc(b["key"].as_str().unwrap_or("bank")), b["id"].as_i64()])?;
+    }
+    audit(c, co.id, "geändert", "firma", co.id, &format!("Land geändert: {} statt {}, Konten und Steuerstatus neu angelegt", r.name, co.regeln().name),
+        json!([{ "field": "land", "from": co.land.id(), "to": r.id }, { "field": "chart", "from": co.chart, "to": r.rahmen[0].0 }, { "field": "waehrung", "from": co.regeln().waehrung, "to": r.waehrung }]))
 }
 
 // ---------- Kontakte ----------
@@ -159,6 +339,8 @@ pub fn save_contact(c: &Connection, co: &Company, p: &Value) -> Res<i64> {
         return Err(format!("Einen Kontakt „{name}“ gibt es schon."));
     }
     let is_new = id.is_none();
+    let alt = text(c, "SELECT vat_id FROM contacts WHERE id=? AND company_id=?", params![id.unwrap_or(0), co.id])?;
+    let vat_id = if s(p, "vat_id") == alt { alt } else { co.land.uid(&s(p, "vat_id"))? };
     let id = match id {
         Some(id) => id,
         None => {
@@ -170,7 +352,7 @@ pub fn save_contact(c: &Connection, co: &Company, p: &Value) -> Res<i64> {
         c,
         "UPDATE contacts SET name=?, is_supplier=?, is_customer=?, street=?, zip=?, city=?, country=?, vat_id=?, iban=?, email=?, phone=?, note=?, payment_days=? WHERE id=? AND company_id=?",
         params![name, p["is_supplier"].as_bool().unwrap_or(p["is_supplier"].as_i64() == Some(1)), p["is_customer"].as_bool().unwrap_or(p["is_customer"].as_i64() == Some(1)), s(p, "street"), s(p, "zip"), s(p, "city"),
-            if s(p, "country").is_empty() { "DE".into() } else { s(p, "country").to_uppercase() }, s(p, "vat_id").replace(' ', ""), iban, s(p, "email"), s(p, "phone"), s(p, "note"), p["payment_days"].as_i64(), id, co.id],
+            if s(p, "country").is_empty() { co.land.id().into() } else { s(p, "country").to_uppercase() }, vat_id, iban, s(p, "email"), s(p, "phone"), s(p, "note"), p["payment_days"].as_i64(), id, co.id],
     )?;
     if let Some(r) = p["buyer_ref"].as_str() {
         exec(c, "UPDATE contacts SET buyer_ref=? WHERE id=? AND company_id=?", params![r.trim(), id, co.id])?;
@@ -182,7 +364,14 @@ pub fn save_contact(c: &Connection, co: &Company, p: &Value) -> Res<i64> {
 // ---------- Konten ----------
 
 pub fn accounts(c: &Connection, co: &Company) -> Res<Value> {
-    Ok(json!(rows(c, "SELECT a.no, a.name, a.kind, a.key, a.auto, a.usual, a.custom, (SELECT COUNT(*) FROM lines l JOIN entries e ON e.id=l.entry_id WHERE e.company_id=a.company_id AND l.account=a.no) used FROM accounts a WHERE a.company_id=? ORDER BY a.no", params![co.id])?))
+    let mut out = rows(c, "SELECT a.no, a.name, a.kind, a.key, a.auto, a.usual, a.custom, (SELECT COUNT(*) FROM lines l JOIN entries e ON e.id=l.entry_id WHERE e.company_id=a.company_id AND l.account=a.no) used FROM accounts a WHERE a.company_id=? ORDER BY a.no", params![co.id])?;
+    let heute = db::today();
+    for a in &mut out {
+        // Womit die Oberfläche bei diesem Konto beginnt, passend zum Steuerstatus
+        let auto = a["auto"].as_str().filter(|x| !x.is_empty());
+        a["start"] = json!(auto.unwrap_or_else(|| co.adapt(a["usual"].as_str().unwrap_or("OHNE"), &heute)));
+    }
+    Ok(json!(out))
 }
 
 /// Eigenes Konto anlegen. Auswertungsgruppen kommen vom gewählten Vorbildkonto.
@@ -261,17 +450,32 @@ pub fn manual(c: &Connection, co: &Company, p: &Value) -> Res<i64> {
         match tax::get(&code).map(|t| t.kind) {
             Some(tax::Kind::Output | tax::Kind::Exempt) => haben_kind == "ertrag" || soll_kind != "ertrag",
             Some(tax::Kind::Input | tax::Kind::Both | tax::Kind::Owed) => haben_kind == "aufwand" && soll_kind != "aufwand",
+            Some(tax::Kind::Zoll) => haben_kind == "steuer" && soll_kind != "steuer",
             _ => false,
         }
     };
     let (acc, counter, side) = if on_haben { (haben, soll, Side::Soll) } else { (soll, haben, Side::Haben) };
-    let code = suggest::fix_tax(c, co.id, &acc, &code)?;
-    let split = Split { tax: code, account: acc, gross: amount, text: String::new() };
-    suggest::deny_deduction(c, co, std::slice::from_ref(&split))?;
-    suggest::check(c, co, std::slice::from_ref(&split))?;
-    let lines = posting::build(&co.chart, &Posting { counter: counter.clone(), counter_side: side, splits: vec![split] })?;
+    let code = suggest::fix_tax(c, co, &acc, &code)?;
+    db::check_open_period(co, &date)?;
+    let mut splits = vec![Split { tax: code, account: acc, gross: amount, text: String::new() }];
+    suggest::pruefe_datum(co, &splits, &date)?;
+    suggest::deny_deduction(c, co, &splits)?;
+    suggest::check(c, co, &splits)?;
+    // Bar geht nur der gerundete Betrag über den Tisch, wo es keine kleinere Münze gibt. Die Differenz steht als eigene Zeile daneben.
+    let (kasse, bar) = (co.acc("kasse"), co.land.bar(amount));
+    if bar != amount && (counter == kasse || splits[0].account == kasse) {
+        if bar == 0 {
+            return Err(format!("Bar geht nichts unter {}. Bitte prüfe den Betrag.", co.geld(5)));
+        }
+        // Auf der Seite der Kasse steht der gerundete Betrag, auf der anderen der volle
+        let einnahme = (side == Side::Soll) == (counter == kasse);
+        let konto = co.acc(if einnahme { "skonto_gewaehrt" } else { "sonstige" });
+        let diff = if counter == kasse { bar - amount } else { splits[0].gross = bar; amount - bar };
+        splits.push(Split { tax: "OHNE".into(), account: konto, gross: diff, text: "Rundung auf 5 Rappen".into() });
+    }
+    let lines = posting::build(&co.chart, &Posting { counter: counter.clone(), counter_side: side, splits })?;
     let id = db::insert_entry(c, co, &NewEntry { date: &date, kind: "manuell", text: &label, reference: &s(p, "reference"), counter: &counter, ..Default::default() }, &lines)?;
-    audit(c, co.id, "gebucht", "buchung", id, &format!("Buchung „{label}“ über {} € erfasst", money::fmt(amount)), Value::Null)?;
+    audit(c, co.id, "gebucht", "buchung", id, &format!("Buchung „{label}“ über {} erfasst", co.geld(amount)), Value::Null)?;
     Ok(id)
 }
 
@@ -339,16 +543,33 @@ pub fn depreciation(cost: Cents, months: i64, bought: &str, year: i64) -> Cents 
     money::share(cost, used(year), months) - money::share(cost, used(year - 1), months)
 }
 
+/// Abschreibung nach Halbjahren: Mehr als sechs Monate Nutzung im ersten Jahr ergibt die ganze Jahresrate, sonst die halbe.
+pub fn depreciation_half(cost: Cents, months: i64, bought: &str, year: i64) -> Cents {
+    let by: i64 = bought.get(..4).and_then(|y| y.parse().ok()).unwrap_or(0);
+    let bm: i64 = bought.get(5..7).and_then(|m| m.parse().ok()).unwrap_or(1);
+    let all = (months + 5) / 6;
+    if all <= 0 {
+        return 0;
+    }
+    let first = if bm <= 6 { 2 } else { 1 };
+    let used = |end_year: i64| if end_year < by { 0 } else { ((end_year - by) * 2 + first).min(all) };
+    money::share(cost, used(year), all) - money::share(cost, used(year - 1), all)
+}
+
+fn abschreibung(co: &Company, cost: Cents, months: i64, bought: &str, year: i64) -> Cents {
+    if co.regeln().halbjahr { depreciation_half(cost, months, bought, year) } else { depreciation(cost, months, bought, year) }
+}
+
 pub fn assets(c: &Connection, co: &Company, year: i64) -> Res<Value> {
     let mut out = vec![];
     for mut a in rows(c, "SELECT a.*, k.name account_name FROM assets a LEFT JOIN accounts k ON k.company_id=a.company_id AND k.no=a.account WHERE a.company_id=? ORDER BY a.date", params![co.id])? {
         let (cost, months, date) = (a["cost"].as_i64().unwrap_or(0), a["months"].as_i64().unwrap_or(0), s(&a, "date"));
         let from: i64 = date[..4].parse().unwrap_or(year);
-        let until: Cents = (from..=year).map(|y| depreciation(cost, months, &date, y)).sum();
-        a["year_amount"] = json!(depreciation(cost, months, &date, year));
+        let until: Cents = (from..=year).map(|y| abschreibung(co, cost, months, &date, y)).sum();
+        a["year_amount"] = json!(abschreibung(co, cost, months, &date, year));
         a["rest"] = json!(cost - if from <= year { until } else { 0 });
         a["booked"] = json!(afa_booked(c, co, a["id"].as_i64().unwrap_or(0), year)?);
-        a["plan"] = json!((from..=from + months / 12 + 1).map(|y| json!({ "year": y, "amount": depreciation(cost, months, &date, y) })).filter(|x| x["amount"] != 0).collect::<Vec<_>>());
+        a["plan"] = json!((from..=from + months / 12 + 1).map(|y| json!({ "year": y, "amount": abschreibung(co, cost, months, &date, y) })).filter(|x| x["amount"] != 0).collect::<Vec<_>>());
         out.push(a);
     }
     Ok(json!(out))
@@ -370,7 +591,7 @@ pub fn save_asset(c: &Connection, co: &Company, p: &Value) -> Res<()> {
         return Err("Bitte Bezeichnung und Nutzungsdauer (1 bis 600 Monate) angeben.".into());
     }
     let old = int(c, "SELECT months FROM assets WHERE id=? AND company_id=?", params![id, co.id])?;
-    if old != months && text(c, "SELECT account FROM assets WHERE id=? AND company_id=?", params![id, co.id])? == co.acc("gwg") {
+    if old != months && co.hat("gwg") && text(c, "SELECT account FROM assets WHERE id=? AND company_id=?", params![id, co.id])? == co.acc("gwg") {
         return Err("Geringwertige Wirtschaftsgüter werden im Jahr des Kaufs voll abgeschrieben. Für eine längere Dauer buche den Beleg auf ein anderes Anlagekonto.".into());
     }
     if old != months && depreciated(c, co, id)? {
@@ -384,13 +605,13 @@ pub fn book_depreciation(c: &Connection, co: &Company, year: i64) -> Res<i64> {
     let mut n = 0;
     for a in rows(c, "SELECT * FROM assets WHERE company_id=?", params![co.id])? {
         let id = a["id"].as_i64().unwrap_or(0);
-        let v = depreciation(a["cost"].as_i64().unwrap_or(0), a["months"].as_i64().unwrap_or(0), &s(&a, "date"), year);
+        let v = abschreibung(co, a["cost"].as_i64().unwrap_or(0), a["months"].as_i64().unwrap_or(0), &s(&a, "date"), year);
         if v == 0 || afa_booked(c, co, id, year)? {
             continue;
         }
         let key = match s(&a, "account") {
             x if x == co.acc("software_anlage") => "afa_immateriell",
-            x if x == co.acc("gwg") => "gwg_sofort",
+            x if co.hat("gwg") && x == co.acc("gwg") => "gwg_sofort",
             _ => "afa",
         };
         let split = Split { account: co.acc(key), tax: "OHNE".into(), gross: v, text: String::new() };
@@ -441,9 +662,21 @@ fn setup(c: &Connection, co: &Company) -> Res<Value> {
         "bank": !matching::bank_accounts(c, co)?.is_empty(), "tx": int(c, "SELECT COUNT(*) FROM transactions WHERE company_id=?", params![co.id])? > 0,
         "doc": int(c, "SELECT COUNT(*) FROM documents WHERE company_id=? AND status<>'verworfen'", params![co.id])? > 0,
         // Dieselben Angaben, die eine eigene Rechnung verlangt
-        "address": int(c, "SELECT COUNT(*) FROM companies WHERE id=? AND street<>'' AND zip<>'' AND city<>'' AND (tax_no<>'' OR vat_id<>'')", params![co.id])? > 0,
+        "address": int(c, "SELECT COUNT(*) FROM companies WHERE id=? AND street<>'' AND zip<>'' AND city<>'' AND (tax_no<>'' OR vat_id<>'' OR ?)", params![co.id, co.status() == "keine"])? > 0,
         "booked": int(c, "SELECT COUNT(*) FROM documents WHERE company_id=? AND status IN ('gebucht','storniert')", params![co.id])? > 0,
     }))
+}
+
+/// Hinweise zu Umsatzgrenzen und Steuerstatus im laufenden Jahr
+fn hinweise(c: &Connection, co: &Company, bis: &str) -> Res<Vec<String>> {
+    let grenzen = co.regeln().grenzen.umsatz;
+    if grenzen.is_empty() {
+        return Ok(vec![]);
+    }
+    let umsatz = crate::auswertung_ch::jahresumsatz(c, co, bis)?;
+    let mut out: Vec<String> = grenzen.iter().filter(|g| g.0 == co.status() && umsatz >= g.1).next_back().map(|g| format!("{} {}", g.2, format_args!("Umsatz in diesem Jahr: {}.", co.geld(umsatz)))).into_iter().collect();
+    out.extend(crate::auswertung_ch::grenzen(c, co, bis)?);
+    Ok(out)
 }
 
 pub fn dashboard(c: &Connection, co: &Company, month: &str) -> Res<Value> {
@@ -466,17 +699,10 @@ pub fn dashboard(c: &Connection, co: &Company, month: &str) -> Res<Value> {
     }
     let to = end(month);
     let op = reports::open_items(c, co, &to)?;
-    let eur = reports::euer(c, co, &format!("{year}-01-01"), &to)?;
-    // Voranmeldung für den Monat oder das Quartal
-    let quarter = text(c, "SELECT vat_period FROM companies WHERE id=?", params![co.id])? == "quartal";
-    let m: u32 = month[5..7].parse().unwrap_or(1);
-    let (vf, vt) = if quarter {
-        let q = (m - 1) / 3 * 3 + 1;
-        (format!("{year}-{q:02}-01"), end(&format!("{year}-{:02}", q + 2)))
-    } else {
-        (format!("{month}-01"), to.clone())
-    };
-    let vat = reports::ustva(c, co, &vf, &vt)?;
+    let eur = reports::ergebnis(c, co, &format!("{year}-01-01"), &to)?;
+    // Steuermeldung für den Monat, das Quartal oder das Halbjahr
+    let (vf, vt) = crate::planning::vat_period(if co.vat_period == "jahr" { "monat" } else { &co.vat_period }, &to);
+    let vat = reports::steuer(c, co, &vf, &vt)?;
     let acc = rows(
         c,
         "SELECT a.no, a.name, SUM(l.debit-l.credit) v FROM lines l JOIN entries e ON e.id=l.entry_id JOIN accounts a ON a.company_id=e.company_id AND a.no=l.account
@@ -488,7 +714,7 @@ pub fn dashboard(c: &Connection, co: &Company, month: &str) -> Res<Value> {
     let banks = matching::bank_accounts(c, co)?;
     Ok(json!({
         "month": month, "months": months, "banks": banks, "open": op.meta, "cash_profit": eur.meta["profit"], "vat": { "due": vat.meta["due"], "deadline": vat.meta["deadline"], "needed": vat.meta["needed"], "from": vf, "to": vt },
-        "top_costs": acc, "tasks": { "documents": d, "transactions": t, "safe": safe }, "locked_until": co.locked_until,
+        "hinweise": hinweise(c, co, &to)?, "top_costs": acc, "tasks": { "documents": d, "transactions": t, "safe": safe }, "locked_until": co.locked_until,
         "recent": rows(c, "SELECT at, action, object, object_id, summary FROM audit WHERE company_id=? ORDER BY id DESC LIMIT 6", params![co.id])?,
     }))
 }
@@ -543,7 +769,12 @@ pub fn toggle_rule(c: &Connection, co: &Company, id: i64, active: bool) -> Res<(
 }
 
 pub fn static_lists() -> Value {
-    json!({ "taxes": tax::TAX_CODES, "euer": chart::EUER, "checks": crate::pruefstand::list() })
+    let laender: Vec<Value> = land::ALLE.iter().map(|l| {
+        let mut v = l.json();
+        v["steuer"] = json!(l.regeln().steuer);
+        v
+    }).collect();
+    json!({ "taxes": tax::TAX_CODES, "laender": laender, "waehrungen": documents::WAEHRUNGEN,"euer": chart::EUER, "checks": crate::pruefstand::list() })
 }
 
 #[cfg(test)]
@@ -558,5 +789,15 @@ mod tests {
         let sum: i64 = (2026..2032).map(|y| depreciation(149999, 36, "2026-10-05", y)).sum();
         assert_eq!(sum, 149999);
         assert_eq!(depreciation(180000, 36, "2026-10-05", 2025), 0);
+    }
+
+    #[test]
+    fn abschreibung_nach_halbjahren() {
+        // 1.800 € auf 36 Monate sind sechs Halbjahre zu 300 €. Kauf im Juni: sieben Monate genutzt, ganze Rate. Kauf im Juli: sechs Monate, halbe Rate.
+        assert_eq!((2026..2030).map(|y| depreciation_half(180000, 36, "2026-06-30", y)).collect::<Vec<_>>(), [60000, 60000, 60000, 0]);
+        assert_eq!((2025..2031).map(|y| depreciation_half(180000, 36, "2026-07-01", y)).collect::<Vec<_>>(), [0, 30000, 60000, 60000, 30000, 0]);
+        // Sofort abgeschrieben: alles im ersten Jahr
+        assert_eq!((depreciation_half(99900, 1, "2026-11-01", 2026), depreciation_half(99900, 1, "2026-11-01", 2027)), (99900, 0));
+        assert_eq!((2026..2036).map(|y| depreciation_half(2999999, 96, "2026-09-01", y)).sum::<i64>(), 2999999);
     }
 }

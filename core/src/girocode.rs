@@ -19,13 +19,20 @@ pub fn payload(name: &str, bic: &str, iban: &str, amount: Cents, purpose: &str) 
 
 /// Zeilen aus dunklen (wahr) und hellen Feldern
 pub fn matrix(text: &str) -> Option<Vec<Vec<bool>>> {
+    matrix_bis(text, 13)
+}
+/// Mit der höchsten erlaubten Codegröße: 13 beim GiroCode, 25 bei der Schweizer QR-Rechnung
+pub fn matrix_bis(text: &str, version: u8) -> Option<Vec<Vec<bool>>> {
     let seg = [QrSegment::make_bytes(text.as_bytes())];
-    let q = QrCode::encode_segments_advanced(&seg, QrCodeEcc::Medium, Version::new(1), Version::new(13), None, false).ok()?;
+    let q = QrCode::encode_segments_advanced(&seg, QrCodeEcc::Medium, Version::new(1), Version::new(version), None, false).ok()?;
     Some((0..q.size()).map(|y| (0..q.size()).map(|x| q.get_module(x, y)).collect()).collect())
 }
 
 /// Code zum Bezahlen der eigenen Rechnung. Ohne IBAN oder lateinischen Namen in den Firmendaten entfällt er.
 pub fn own(c: &Connection, co: &Company, amount: Cents, number: &str) -> Res<Option<String>> {
+    if !co.land.kann("giro") {
+        return Ok(None);
+    }
     let k = row(c, "SELECT name, bic, iban FROM companies WHERE id=?", params![co.id])?.unwrap_or_default();
     let s = |f: &str| k[f].as_str().unwrap_or("");
     Ok(payload(s("name"), s("bic"), s("iban"), amount, number))
@@ -33,6 +40,7 @@ pub fn own(c: &Connection, co: &Company, amount: Cents, number: &str) -> Res<Opt
 
 /// Code, um einen offenen Lieferantenbeleg mit dem Telefon zu bezahlen
 pub fn for_document(c: &Connection, co: &Company, id: i64) -> Res<Value> {
+    co.land.braucht("giro")?;
     let d = crate::documents::load(c, co, id)?;
     let k = match d.contact_id { Some(i) => row(c, "SELECT name, iban FROM contacts WHERE id=?", params![i])?.unwrap_or_default(), None => Value::Null };
     let iban = if d.iban.is_empty() { k["iban"].as_str().unwrap_or("").to_string() } else { d.iban.clone() };

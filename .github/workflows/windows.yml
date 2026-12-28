@@ -54,7 +54,7 @@ jobs:
   bedienung:
     if: inputs.teil == 'alles' || inputs.teil == 'bedienung'
     runs-on: windows-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -70,6 +70,7 @@ jobs:
       - run: npm --prefix ui ci
       - run: npm --prefix ui run build
       - run: cargo build
+      # Deutschland, Österreich und die Schweiz, siehe alle.sh.
       # Nicht unter target: Das kommt aus dem Zwischenspeicher und brächte alte Ergebnisse mit
       - name: Bedienung wie ein Mensch
         run: bash pruefung/alle.sh ergebnis
@@ -121,7 +122,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        von: ["0.2.0", "0.3.0", "0.4.0"]
+        von: ["0.2.0", "0.3.0", "0.4.0", "0.4.1"]
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7

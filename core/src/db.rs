@@ -1,5 +1,5 @@
 //! SQLite-Ablage: Schema, Schutz festgeschriebener Buchungen, Protokoll und kleine Helfer.
-use crate::{chart, posting::{self, Line}, tax};
+use crate::{chart, land::{Land, Regeln}, money::Cents, posting::{self, Line}, tax};
 use rusqlite::{params, types::ValueRef, Connection, OptionalExtension, ToSql};
 use serde_json::{json, Map, Value};
 use std::path::Path;
@@ -221,14 +221,53 @@ CREATE TRIGGER ai_access_update BEFORE UPDATE ON ai_access BEGIN SELECT RAISE(AB
 CREATE TRIGGER ai_access_delete BEFORE DELETE ON ai_access BEGIN SELECT RAISE(ABORT, 'Das Zugriffsprotokoll ist nicht veränderbar.'); END;
 PRAGMA user_version = 6;
 "#;
-pub const VERSION: i64 = 6;
+/// Buchungsland je Firma. SQLite kann eine Bedingung nicht nachträglich ändern, deshalb entsteht die Firmentabelle neu, mit denselben Zeilen und Nummern.
+/// Läuft mit ausgeschalteten Verweisen, sonst nähme das Löschen der alten Tabelle die abhängigen Zeilen mit. `migrate` prüft sie danach.
+const V7: &str = r#"
+CREATE TABLE companies_neu(
+  id INTEGER PRIMARY KEY, name TEXT NOT NULL, legal_form TEXT NOT NULL DEFAULT '', owner TEXT NOT NULL DEFAULT '',
+  street TEXT NOT NULL DEFAULT '', zip TEXT NOT NULL DEFAULT '', city TEXT NOT NULL DEFAULT '', country TEXT NOT NULL DEFAULT 'DE',
+  tax_no TEXT NOT NULL DEFAULT '', vat_id TEXT NOT NULL DEFAULT '', email TEXT NOT NULL DEFAULT '', phone TEXT NOT NULL DEFAULT '',
+  iban TEXT NOT NULL DEFAULT '', bic TEXT NOT NULL DEFAULT '', bank_name TEXT NOT NULL DEFAULT '',
+  chart TEXT NOT NULL CHECK(chart IN ('SKR03','SKR04','EKR','KMU')), vat_method TEXT NOT NULL DEFAULT 'soll' CHECK(vat_method IN ('soll','ist')),
+  vat_period TEXT NOT NULL DEFAULT 'monat', small_business INTEGER NOT NULL DEFAULT 0,
+  datev_berater TEXT NOT NULL DEFAULT '', datev_mandant TEXT NOT NULL DEFAULT '',
+  invoice_prefix TEXT NOT NULL DEFAULT 'RE', invoice_next INTEGER NOT NULL DEFAULT 1, offer_next INTEGER NOT NULL DEFAULT 1,
+  payment_days INTEGER NOT NULL DEFAULT 14, locked_until TEXT NOT NULL DEFAULT '', is_demo INTEGER NOT NULL DEFAULT 0,
+  created TEXT NOT NULL, vat_exempt TEXT NOT NULL DEFAULT '', tax_reserve INTEGER NOT NULL DEFAULT 30,
+  land TEXT NOT NULL DEFAULT 'DE' CHECK(land IN ('DE','AT','CH')), vat_mode TEXT NOT NULL DEFAULT '' CHECK(vat_mode IN ('','saldo','keine')),
+  gwg_limit INTEGER, saldo_json TEXT NOT NULL DEFAULT '{}',
+  CHECK((land='DE') = (chart IN ('SKR03','SKR04')) AND (land='AT') = (chart='EKR') AND (land='CH') = (chart='KMU')));
+INSERT INTO companies_neu(id, name, legal_form, owner, street, zip, city, country, tax_no, vat_id, email, phone, iban, bic, bank_name, chart, vat_method, vat_period, small_business, datev_berater,
+    datev_mandant, invoice_prefix, invoice_next, offer_next, payment_days, locked_until, is_demo, created, vat_exempt, tax_reserve)
+  SELECT id, name, legal_form, owner, street, zip, city, country, tax_no, vat_id, email, phone, iban, bic, bank_name, chart, vat_method, vat_period, small_business, datev_berater,
+    datev_mandant, invoice_prefix, invoice_next, offer_next, payment_days, locked_until, is_demo, created, vat_exempt, tax_reserve FROM companies;
+DROP TABLE companies;
+ALTER TABLE companies_neu RENAME TO companies;
+ALTER TABLE documents ADD COLUMN currency TEXT NOT NULL DEFAULT '';
+ALTER TABLE documents ADD COLUMN original_gross INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE documents ADD COLUMN amount_ok INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE documents ADD COLUMN origin TEXT NOT NULL DEFAULT '';
+PRAGMA user_version = 7;
+"#;
+/// Zahlungsreferenz der Schweizer QR-Rechnung am Beleg und am Bankumsatz. Sie ordnet eine Zahlung sicher zu.
+const V8: &str = r#"
+ALTER TABLE documents ADD COLUMN pay_ref TEXT NOT NULL DEFAULT '';
+ALTER TABLE transactions ADD COLUMN reference TEXT NOT NULL DEFAULT '';
+PRAGMA user_version = 8;
+"#;
+pub const VERSION: i64 = 8;
 
 /// Öffnet die vorhandene Datenbank neben der laufenden App. Legt nichts an und baut nichts um, das macht nur die App selbst.
 pub fn attach(path: &Path) -> Res<Connection> {
     let c = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX).map_err(|_| "Buchhaltungspro ist noch nicht eingerichtet. Öffne die App einmal.".to_string())?;
     c.busy_timeout(std::time::Duration::from_secs(5)).map_err(e)?;
     c.execute_batch("PRAGMA foreign_keys = ON; PRAGMA synchronous = FULL;").map_err(e)?;
-    if version(&c)? != VERSION {
+    let v = version(&c)?;
+    if v > VERSION {
+        return Err("Buchhaltungspro wurde inzwischen aktualisiert. Beende deine AI-App ganz und öffne sie neu, dann passt die Verbindung wieder.".into());
+    }
+    if v != VERSION {
         return Err("Die Datenbank passt nicht zu dieser Version von Buchhaltungspro. Öffne die App einmal, dann ist sie aktuell.".into());
     }
     Ok(c)
@@ -247,26 +286,32 @@ fn migrate(c: &Connection) -> Res<()> {
     if v == VERSION {
         return Ok(());
     }
-    c.execute_batch("BEGIN IMMEDIATE").map_err(e)?;
+    // Innerhalb einer Transaktion ließe sich das nicht mehr umschalten, siehe V7
+    c.execute_batch("PRAGMA foreign_keys = OFF; BEGIN IMMEDIATE").map_err(e)?;
     let run = || -> Res<()> {
-        for (n, sql) in [(0, SCHEMA), (1, V2), (2, V3), (3, V4), (4, V5), (5, V6)] {
+        for (n, sql) in [(0, SCHEMA), (1, V2), (2, V3), (3, V4), (4, V5), (5, V6), (6, V7), (7, V8)] {
             if version(c)? <= n {
                 c.execute_batch(sql).map_err(e)?;
             }
         }
         add_accounts(c)?;
+        if !rows(c, "PRAGMA foreign_key_check", &[])?.is_empty() {
+            return Err("In der Datenbank fehlen Zeilen, auf die andere verweisen. Es bleibt alles beim alten Stand.".into());
+        }
         c.execute_batch("COMMIT").map_err(e)
     };
-    run().inspect_err(|_| {
+    let done = run().inspect_err(|_| {
         let _ = c.execute_batch("ROLLBACK");
-    })
+    });
+    c.execute_batch("PRAGMA foreign_keys = ON").map_err(e)?;
+    done
 }
 
 /// Ergänzt neue Konten des Kontenrahmens in vorhandenen Firmen. Bestehende Nummern, auch eigene, bleiben unverändert.
 fn add_accounts(c: &Connection) -> Res<()> {
-    for co in rows(c, "SELECT id, chart FROM companies", &[])? {
+    for co in rows(c, "SELECT id FROM companies", &[])? {
         let id = co["id"].as_i64().unwrap_or(0);
-        seed_accounts(c, id, co["chart"].as_str().unwrap_or("SKR03"))?;
+        seed_accounts(c, &company(c, id)?)?;
         // 8195 und 4185 sind im DATEV-Kontenrahmen 2026 gesperrt. Alte Buchungen bleiben dort, neue laufen auf 8192 und 4184.
         exec(c, "UPDATE accounts SET name='Erlöse als Kleinunternehmer, bisheriges Konto' WHERE company_id=? AND key='erloese_klein' AND no IN ('8195','4185')", params![id])?;
     }
@@ -379,11 +424,21 @@ pub fn audit(c: &Connection, company: i64, action: &str, object: &str, id: i64, 
 pub struct Company {
     pub id: i64,
     pub name: String,
+    /// Buchungsland. Das Feld `country` der Tabelle ist nur die Anschrift.
+    pub land: Land,
+    pub legal_form: String,
     pub chart: String,
     pub vat_method: String,
+    pub vat_period: String,
     pub small_business: bool,
-    /// Nummer der Befreiung nach § 4 UStG oder „andere“, leer ohne Befreiung
+    /// Nummer der Befreiung nach § 4 UStG oder „andere“, in Österreich die Ziffer aus § 6 Abs. 1 UStG, leer ohne Befreiung
     pub vat_exempt: String,
+    /// Nur Schweiz: „saldo“ mit Saldosteuersatz, „keine“ ohne Steuerpflicht
+    pub vat_mode: String,
+    /// Eigene Grenze für geringwertige Anlagen, wo das Gesetz keine nennt
+    pub gwg_limit: Option<i64>,
+    /// Bewilligte Saldosteuersätze und ihre Zuordnung zu Erlöskonten
+    pub saldo: Value,
     pub vat_id: String,
     pub iban: String,
     pub locked_until: String,
@@ -392,43 +447,101 @@ pub struct Company {
 
 pub fn company(c: &Connection, id: i64) -> Res<Company> {
     c.query_row(
-        "SELECT id, name, chart, vat_method, small_business, vat_id, iban, locked_until, payment_days, vat_exempt FROM companies WHERE id=?", [id],
-        |r| Ok(Company { id: r.get(0)?, name: r.get(1)?, chart: r.get(2)?, vat_method: r.get(3)?, small_business: r.get(4)?, vat_id: r.get(5)?, iban: r.get(6)?, locked_until: r.get(7)?, payment_days: r.get(8)?, vat_exempt: r.get(9)? }),
+        "SELECT id, name, chart, vat_method, small_business, vat_id, iban, locked_until, payment_days, vat_exempt, land, legal_form, vat_period, vat_mode, gwg_limit, saldo_json FROM companies WHERE id=?", [id],
+        |r| {
+            Ok(Company {
+                id: r.get(0)?, name: r.get(1)?, chart: r.get(2)?, vat_method: r.get(3)?, small_business: r.get(4)?, vat_id: r.get(5)?, iban: r.get(6)?, locked_until: r.get(7)?, payment_days: r.get(8)?, vat_exempt: r.get(9)?,
+                land: Land::von(&r.get::<_, String>(10)?).unwrap_or(Land::De), legal_form: r.get(11)?, vat_period: r.get(12)?, vat_mode: r.get(13)?, gwg_limit: r.get(14)?, saldo: serde_json::from_str(&r.get::<_, String>(15)?).unwrap_or_default(),
+            })
+        },
     )
     .map_err(|_| "Firma nicht gefunden.".to_string())
 }
 
 impl Company {
+    pub fn regeln(&self) -> &'static Regeln {
+        self.land.regeln()
+    }
+    /// Betrag mit der Währung der Firma
+    pub fn geld(&self, c: Cents) -> String {
+        self.land.geld(c)
+    }
+    /// J für Kapitalgesellschaften, E für alle anderen. Danach richtet sich die Vorlage für das Eigenkapital.
+    pub fn form(&self) -> &'static str {
+        let f = &self.legal_form;
+        if f.contains("GmbH") || f.starts_with("UG") || f == "AG" { "J" } else { "E" }
+    }
     pub fn acc(&self, key: &str) -> String {
-        chart::no(&self.chart, key).to_string()
+        self.land.konto(&self.chart, key, self.form()).unwrap_or_else(|| chart::no(&self.chart, key)).to_string()
+    }
+    /// Hat das Land für diesen Schlüssel ein eigenes Konto? Sonst liefert `acc` den Ersatz.
+    pub fn hat(&self, key: &str) -> bool {
+        self.regeln().konten.iter().any(|a| a.key == key)
     }
     pub fn exempt(&self) -> bool {
         !self.vat_exempt.is_empty()
     }
-    /// Kein Vorsteuerabzug: Kleinunternehmer (§ 19 UStG) und befreite Berufe (§ 15 Abs. 2 UStG)
-    pub fn no_deduction(&self) -> bool {
-        self.small_business || self.exempt()
-    }
-    /// Steuerschlüssel passend zum Status der Firma
-    pub fn adapt<'a>(&self, code: &'a str) -> &'a str {
-        if self.small_business && tax::get(code).is_some_and(|t| t.kind == tax::Kind::Output) {
-            "OHNE"
-        } else if self.no_deduction() {
-            tax::without_deduction(code)
-        } else {
-            code
+    /// Kennung aus der Auswahl des Landes
+    pub fn status(&self) -> &'static str {
+        match (self.vat_mode.as_str(), self.small_business, self.exempt()) {
+            ("saldo", ..) => "saldo",
+            ("keine", ..) => "keine",
+            (_, true, _) => "klein",
+            (_, _, true) => "befreit",
+            _ => "regel",
         }
+    }
+    /// Kein Vorsteuerabzug: Kleinunternehmer (§ 19 UStG) und befreite Berufe (§ 15 Abs. 2 UStG), in der Schweiz Saldosteuersatz und fehlende Steuerpflicht
+    pub fn no_deduction(&self) -> bool {
+        self.status() != "regel"
+    }
+    /// Eigene Umsätze ohne Steuerzeile
+    pub fn no_output(&self) -> bool {
+        matches!(self.status(), "klein" | "saldo" | "keine")
+    }
+    /// Steuerschlüssel passend zum Status der Firma. Der Tag zählt, wo ein Satz nur für einen Zeitraum gilt.
+    pub fn adapt(&self, code: &str, tag: &str) -> &'static str {
+        let Some(t) = tax::get(code) else { return "OHNE" };
+        match (self.status(), t.kind) {
+            ("saldo", tax::Kind::Output) => self.regeln().steuer.iter().find(|x| x.code.starts_with("CSALDO") && x.gueltig(tag)).map_or("OHNE", |x| x.code),
+            // Bezugsteuer kann auch eine nicht steuerpflichtige Firma schulden. Wer sie einmal gewählt hat, behält sie.
+            ("keine", tax::Kind::Owed) => t.code,
+            ("keine", _) => "OHNE",
+            ("klein", tax::Kind::Output) => self.regeln().klein,
+            ("regel", _) => t.code,
+            _ => tax::without_deduction(t.code),
+        }
+    }
+    /// Steuerschlüssel, die zum Status der Firma passen. Nur diese bietet die Oberfläche an.
+    pub fn waehlbar(&self) -> Vec<&'static str> {
+        use tax::Kind;
+        let status = self.status();
+        let passt = |t: &tax::TaxCode| match t.kind {
+            Kind::None => true,
+            Kind::Input | Kind::Both | Kind::Zoll => status == "regel",
+            Kind::Owed => status != "regel",
+            Kind::Output => matches!(status, "regel" | "befreit"),
+            // Der Umsatz zum Saldosteuersatz gehört nur zu dieser Methode
+            Kind::Exempt => if t.code.starts_with("CSALDO") { status == "saldo" } else { status != "keine" },
+        };
+        self.regeln().steuer.iter().filter(|t| passt(t)).map(|t| t.code).collect()
     }
     /// Satzanfang für Hinweise zum fehlenden Vorsteuerabzug
     pub fn status_text(&self) -> &'static str {
-        if self.small_business { "Als Kleinunternehmer ziehst du keine Vorsteuer ab." } else { "Deine Firma ist als steuerbefreit eingetragen und zieht keine Vorsteuer ab." }
+        match self.status() {
+            "klein" => "Als Kleinunternehmer ziehst du keine Vorsteuer ab.",
+            "saldo" => "Mit Saldosteuersatz ziehst du keine Vorsteuer ab.",
+            "keine" => "Deine Firma ist nicht steuerpflichtig und zieht keine Vorsteuer ab.",
+            _ => "Deine Firma ist als steuerbefreit eingetragen und zieht keine Vorsteuer ab.",
+        }
     }
 }
 
-pub fn seed_accounts(c: &Connection, company: i64, chart_name: &str) -> Res<()> {
-    for a in chart::ACCOUNTS {
+/// Legt die Konten an, die der Kontenrahmen für Land und Rechtsform vorsieht. Vorhandene Nummern bleiben, wie sie sind.
+pub fn seed_accounts(c: &Connection, co: &Company) -> Res<()> {
+    for a in co.regeln().konten.iter().filter(|a| a.form.is_empty() || a.form == co.form()) {
         exec(c, "INSERT OR IGNORE INTO accounts(company_id, no, name, kind, key, auto, usual, euer, bwa) VALUES(?,?,?,?,?,?,?,?,?)",
-            params![company, chart::no(chart_name, a.key), a.name, a.kind, a.key, a.auto, a.usual, a.euer, a.bwa])?;
+            params![co.id, co.acc(a.key), a.name, a.kind, a.key, a.auto, a.usual, a.euer, a.bwa])?;
     }
     Ok(())
 }
@@ -505,6 +618,7 @@ pub fn insert_entry(c: &Connection, co: &Company, n: &NewEntry, lines: &[Line]) 
     posting::check(lines)?;
     check_open_period(co, n.date)?;
     for l in lines {
+        co.land.schluessel(&l.tax)?;
         if account_name(c, co.id, &l.account)?.is_empty() {
             return Err(format!("Das Konto {} gibt es in dieser Firma nicht.", l.account));
         }

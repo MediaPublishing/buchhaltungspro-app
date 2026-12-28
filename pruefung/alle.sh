@@ -22,6 +22,14 @@ run hilfe "$1/hilfe" "$1/hilfe.log" &
 run update "$1/update" "$1/update.log" &
 run unlesbar "$1/unlesbar" "$1/unlesbar.log" &
 wait
+# Einstieg, Einstellungen und Rundgang für Firmen in Österreich und der Schweiz
+run land "$1/land-at" "$1/land-at.log" --fresh --region AT &
+run land "$1/land-ch" "$1/land-ch.log" --fresh --region CH &
+wait
+# Mit den Demo-Firmen beider Länder einmal durch den Monat, vom Beleg bis zur Steuerauswertung
+run demo-land "$1/demo-at" "$1/demo-at.log" --fresh --region AT &
+run demo-land "$1/demo-ch" "$1/demo-ch.log" --fresh --region CH &
+wait
 # AI-Zugriff mit einer nachgestellten AI-App: aus, an, Vorschläge prüfen, wieder aus
 (bash pruefung/ai.sh "$1/ai" > "$1/ai.log" 2>&1; grep -E "FEHLER|Alle Teile" "$1/ai.log" | sed "s/^/ai: /") &
 # Das eigene AI-Abo: ChatGPT, OpenRouter, Umstieg aus 0.3.0 und die Erweiterung für Claude
@@ -33,7 +41,7 @@ more=""
 if [ "$(uname)" = Darwin ]; then more=update-echt; bash pruefung/update-echt.sh "$1/update-echt" > "$1/update-echt.log" 2>&1; grep -E "FEHLER|ENDE" "$1/update-echt.log" | sed "s/^/update-echt: /"; fi
 wait
 bad=0
-for s in kernablauf neustart rest nachpruefung onboarding befunde steuerstatus zugang funktionen rueckmeldung umstieg umstieg-mehrere hilfe update unlesbar ai abo update-frage $more; do
+for s in kernablauf neustart rest nachpruefung onboarding befunde steuerstatus zugang funktionen rueckmeldung umstieg umstieg-mehrere hilfe update unlesbar land-at land-ch demo-at demo-ch ai abo update-frage $more; do
   { grep -q "ENDE ohne Fehler" "$1/$s.log" && ! grep -qE "FEHLER|ENDE mit" "$1/$s.log"; } || { echo "NICHT bestanden: $s"; tail -5 "$1/$s.log"; bad=1; }
 done
 exit $bad

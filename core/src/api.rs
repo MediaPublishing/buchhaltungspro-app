@@ -1,9 +1,9 @@
 //! Einziger Zugang für jede Oberfläche: Methodenname plus JSON. Heute ruft ihn das Mac-Fenster auf,
 //! später kann ein Webserver oder Windows denselben Zugang nutzen.
 use crate::{
-    bank_import, cash, closing, datev, db::{self, params_of, Company, Res}, demo, documents, einvoice,
+    bank_import, buchungsliste, cash, closing, datev, db::{self, params_of, Company, Res}, demo, demo_dach, documents, einvoice,
     extract::Recognizer,
-    girocode, inbox, invoices, ki, matching, mcp, pdf, planning, posting::Split, recurring, reports, sepa, umstieg, vault, vorschlag, workspace as ws,
+    girocode, inbox, invoices, ki, land::Land, matching, mcp, pdf, planning, posting::Split, recurring, reports, sepa, umstieg, vault, vorschlag, workspace as ws,
 };
 use base64::{engine::general_purpose::STANDARD as B64, Engine};
 use rusqlite::Connection;
@@ -21,7 +21,12 @@ pub struct App {
     path: Option<PathBuf>,
     /// Immer nur eine Sicherung zur Zeit
     saving: Mutex<()>,
+    /// Region aus den Einstellungen des Betriebssystems. Sie belegt nur das Land einer neuen Firma vor.
+    region: String,
 }
+
+/// Aufrufe, die eine Funktion brauchen, die es nicht in jedem Land gibt. Anfang des Namens und Kennung aus `land`.
+const NUR_MANCHE: &[(&str, &str)] = &[("datev.", "datev"), ("buchungsliste.", "buchungsliste"),("invoice.xml", "xrechnung"), ("invoice.", "rechnungen"), ("recurring.", "rechnungen"), ("sepa.", "sepa"), ("doc.giro", "giro")];
 
 fn bytes(p: &Value) -> Res<Vec<u8>> {
     B64.decode(p["b64"].as_str().unwrap_or("")).map_err(|_| "Die Datei konnte nicht gelesen werden.".into())
@@ -62,17 +67,28 @@ fn mime_of(name: &str, data: &[u8]) -> Res<&'static str> {
 
 impl App {
     pub fn open(path: Option<&Path>, rec: Box<dyn Recognizer>) -> Res<App> {
-        Ok(App { conn: Mutex::new(db::open(path)?), rec, dir: path.and_then(|p| p.parent()).map(Path::to_path_buf), path: path.map(Path::to_path_buf), saving: Mutex::new(()) })
+        Ok(App { conn: Mutex::new(db::open(path)?), rec, dir: path.and_then(|p| p.parent()).map(Path::to_path_buf), path: path.map(Path::to_path_buf), saving: Mutex::new(()), region: String::new() })
+    }
+
+    /// Die Fensterhülle liest die Region offline aus dem Betriebssystem und reicht sie hier herein.
+    pub fn mit_region(mut self, region: &str) -> App {
+        self.region = region.into();
+        self
     }
 
     /// Zugang für die AI-App neben der laufenden App. Baut nichts um und sichert nichts.
     pub fn attach(path: &Path, rec: Box<dyn Recognizer>) -> Res<App> {
-        Ok(App { conn: Mutex::new(db::attach(path)?), rec, dir: None, path: None, saving: Mutex::new(()) })
+        Ok(App { conn: Mutex::new(db::attach(path)?), rec, dir: None, path: None, saving: Mutex::new(()), region: String::new() })
     }
 
     /// Legt beim allerersten Start die Demo-Firma an.
     pub fn seed_if_empty(&self) -> Res<()> {
-        self.with(|c| if demo::is_empty(c)? { demo::seed(c, self.rec.as_ref(), "SKR03").map(|_| ()) } else { Ok(()) })
+        self.with(|c| if demo::is_empty(c)? { self.beispielfirma(c, Land::aus_region(&self.region), "").map(|_| ()) } else { Ok(()) })
+    }
+
+    fn beispielfirma(&self, c: &Connection, land: Land, chart: &str) -> Res<i64> {
+        land.braucht("beispiele")?;
+        if land == Land::De { demo::seed(c, self.rec.as_ref(), if chart == "SKR04" { "SKR04" } else { "SKR03" }) } else { demo_dach::seed(c, self.rec.as_ref(), land) }
     }
 
     /// Die Datenbank. Hat ein Programmfehler einen Vorgang abgebrochen, wird er hier zuerst zurückgerollt.
@@ -168,15 +184,23 @@ impl App {
             return Ok(d);
         }
         // Die Erkennung läuft vor der Transaktion, damit die Oberfläche weiterarbeiten kann.
-        let (an, e) = einvoice::analyze(self.rec.as_ref(), data, mime)?;
+        let (mut an, e) = einvoice::analyze(self.rec.as_ref(), data, mime)?;
+        an.codes = self.codes(company, data, mime)?;
         self.with(|c| documents::import_with(c, &db::company(c, company)?, name, mime, data, &an, e.as_ref(), direction))
     }
 
     /// Liest einen Beleg noch einmal, bei dem die Texterkennung ausgefallen war.
     fn reread(&self, company: i64, id: i64) -> Res<Value> {
         let (mime, data) = self.with(|c| documents::unread_file(c, &db::company(c, company)?, id))?;
-        let (an, e) = einvoice::analyze(self.rec.as_ref(), &data, &mime)?;
+        let (mut an, e) = einvoice::analyze(self.rec.as_ref(), &data, &mime)?;
+        an.codes = self.codes(company, &data, &mime)?;
         self.with(|c| documents::reread(c, &db::company(c, company)?, id, &mime, &an, e.as_ref()))
+    }
+
+    /// QR-Codes liest die App nur, wo sie etwas damit anfängt. In anderen Ländern kostet der Import keine Zeit dafür.
+    fn codes(&self, company: i64, data: &[u8], mime: &str) -> Res<Vec<String>> {
+        let land = self.with(|c| db::company(c, company))?.land;
+        Ok(if land.kann("qrrechnung") && mime != "application/xml" { self.rec.codes(data, mime) } else { vec![] })
     }
 
     /// Liest den Belegordner einer Firma ein.
@@ -285,26 +309,37 @@ impl App {
         match method {
             "bootstrap" => {
                 let settings: serde_json::Map<String, Value> = db::rows(c, "SELECT key, value FROM settings", &[])?.into_iter().map(|r| (r["key"].as_str().unwrap_or("").to_string(), r["value"].clone())).collect();
-                return Ok(json!({ "companies": ws::companies(c)?, "settings": settings, "lists": ws::static_lists(), "today": db::today(), "version": env!("CARGO_PKG_VERSION") }));
+                return Ok(json!({ "companies": ws::companies(c)?, "settings": settings, "lists": ws::static_lists(), "today": db::today(), "version": env!("CARGO_PKG_VERSION"), "land_vorgabe": Land::aus_region(&self.region).id() }));
             }
             "setting.set" => {
                 db::exec(c, "INSERT INTO settings(key, value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", params_of(&[&st(p, "key"), &st(p, "value")]))?;
                 return Ok(Value::Null);
             }
             "company.create" => {
-                let new = if p["demo"] == true { demo::seed(c, self.rec.as_ref(), if st(p, "chart") == "SKR04" { "SKR04" } else { "SKR03" })? } else { ws::create_company(c, p)? };
+                let new = if p["demo"] == true { self.beispielfirma(c, Land::von(st(p, "land")).unwrap_or_default(), st(p, "chart"))? } else { ws::create_company(c, p)? };
                 // Firma und erstes Bankkonto entstehen zusammen oder gar nicht
                 if p["bank"].is_object() {
                     matching::save_bank(c, &db::company(c, new)?, &p["bank"])?;
                 }
                 return Ok(json!({ "id": new }));
             }
-            "demo.files" => return Ok(json!(demo::sample_files().iter().map(|(n, b)| file(n, b)).collect::<Vec<_>>())),
+            "demo.files" => {
+                // Die Dateien passen zum Land der offenen Firma
+                let land = db::company(c, p["company"].as_i64().unwrap_or(0)).map(|co| co.land).unwrap_or_default();
+                let files = if land == Land::De { demo::sample_files() } else { demo_dach::sample_files(land) };
+                return Ok(json!(files.iter().map(|(n, b)| file(n, b)).collect::<Vec<_>>()));
+            }
             _ => {}
         }
         let co: Company = db::company(c, p["company"].as_i64().unwrap_or(0))?;
         let co = &co;
+        // Was es im Land der Firma nicht gibt, endet hier, egal welche Oberfläche fragt
+        if let Some((_, funktion)) = NUR_MANCHE.iter().find(|x| method.starts_with(x.0)) {
+            co.land.braucht(funktion)?;
+        }
         Ok(match method {
+            "land.vorschau" => ws::land_vorschau(c, co, st(p, "land"))?,
+            "land.wechseln" => { ws::land_wechseln(c, co, st(p, "land"))?; Value::Null }
             "company.update" => { ws::update_company(c, co.id, p)?; Value::Null }
             "counts" => ws::counts(c, co)?,
             "dashboard" => ws::dashboard(c, co, st(p, "month"))?,
@@ -407,7 +442,7 @@ impl App {
             "report.pdf" => {
                 let r = reports::build(c, co, p)?;
                 let day = if r.from == r.to { r.to.clone() } else { format!("{}_{}", r.from, r.to) };
-                file(&format!("{} {day}.pdf", r.title.replace(['(', ')', '/'], "")), &pdf::report(&co.name, &r))
+                file(&format!("{} {day}.pdf", r.title.replace(['(', ')', '/'], "")), &pdf::report(co, &r))
             }
             "datev.preview" => datev::describe(&datev::build(c, co, st(p, "from"), st(p, "to"), p["locked_only"] == true)?, st(p, "from"), st(p, "to")),
             "datev.export" => {
@@ -419,6 +454,17 @@ impl App {
                     return Err("Die Datei passt nicht zum Journal und wurde deshalb nicht erstellt. Die Abweichung steht in den Hinweisen.".into());
                 }
                 file(&b.file_name, &datev::encode(&b.csv))
+            }
+            "buchungsliste.preview" => buchungsliste::describe(&buchungsliste::build(c, co, st(p, "from"), st(p, "to"), p["locked_only"] == true)?, st(p, "from"), st(p, "to")),
+            "buchungsliste.export" => {
+                let l = buchungsliste::build(c, co, st(p, "from"), st(p, "to"), p["locked_only"] == true)?;
+                if l.rows.is_empty() {
+                    return Err("In diesem Zeitraum gibt es keine Buchungen für den Export.".into());
+                }
+                if !l.checked {
+                    return Err("Die Datei passt nicht zum Journal und wurde deshalb nicht erstellt. Die Abweichung steht in den Hinweisen.".into());
+                }
+                if st(p, "format") == "xlsx" { file(&format!("{}.xlsx", l.file_name), &buchungsliste::xlsx(&l)?) } else { file(&format!("{}.csv", l.file_name), &buchungsliste::csv(&l)) }
             }
             "export.record" => {
                 db::exec(c, "INSERT INTO exports(company_id, kind, name, detail, created) VALUES(?,?,?,?,?)", params_of(&[&co.id, &st(p, "kind"), &st(p, "name"), &st(p, "detail"), &db::now()]))?;
@@ -474,11 +520,18 @@ impl App {
             "invoice.list" => invoices::list(c, co)?,
             "invoice.get" => invoices::get(c, co, id(p))?,
             "invoice.save" => json!({ "id": invoices::save(c, co, p)? }),
-            "invoice.issue" => invoices::issue(c, co, self.rec.as_ref(), id(p))?,
+            "invoice.check" => json!(invoices::check(c, co, id(p))?),
+            "invoice.issue" => invoices::issue_with(c, co, self.rec.as_ref(), id(p), &serde_json::from_value::<Vec<String>>(p["bestaetigt"].clone()).unwrap_or_default())?,
             "invoice.cancel" => invoices::cancel(c, co, self.rec.as_ref(), id(p), &date_or_today(p))?,
             "invoice.duplicate" => json!({ "id": invoices::duplicate(c, co, id(p), if st(p, "kind") == "angebot" { "angebot" } else { "rechnung" })? }),
             "invoice.delete" => { invoices::delete_draft(c, co, id(p))?; Value::Null }
-            "invoice.dun" => { let (n, b) = invoices::dun(c, co, id(p))?; file(&n, &b) }
+            "invoice.zins" => invoices::interest(c, co, id(p))?,
+            "invoice.dun" => {
+                let (n, b, missing) = invoices::dun(c, co, id(p), &serde_json::from_value(p.clone()).map_err(|_| "Diese Gebühr ist kein sinnvoller Betrag.".to_string())?)?;
+                let mut f = file(&n, &b);
+                f["fehlt"] = json!(missing);
+                f
+            }
             "invoice.pdf" => {
                 let v = invoices::get(c, co, id(p))?;
                 let n = st(&v, "number");

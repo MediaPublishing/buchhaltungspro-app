@@ -4,8 +4,10 @@ use crate::{
     db::{self, audit, de, exec, row, text, Company, Res},
     extract::{Analysis, Context, Extracted, Field, Recognizer, TaxPart},
     documents,
+    herkunft,
     invoices::{self, Item},
-    money::{self, Cents},
+    land::Land,
+    money::{self, Cents, Satz},
     pdf::{self, Letter},
 };
 use roxmltree::{Document, Node};
@@ -41,14 +43,14 @@ pub struct Line {
     pub price: String,
     pub net: Cents,
     pub category: String,
-    pub rate: i64,
+    pub rate: Satz,
 }
 
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Tax {
     pub category: String,
-    pub rate: i64,
+    pub rate: Satz,
     pub base: Cents,
     pub tax: Cents,
     pub reason: String,
@@ -115,8 +117,8 @@ fn cents(s: &str) -> Cents {
     let v = whole * 100 + digits[0] * 10 + digits[1] + i64::from(digits[2] >= 5);
     if neg { -v } else { v }
 }
-fn percent(s: &str) -> i64 {
-    money::div_round(cents(s) as i128, 100)
+fn percent(s: &str) -> Satz {
+    Satz::zehntel(money::div_round(cents(s) as i128, 10))
 }
 /// 20260131 oder 2026-01-31
 fn day(s: &str) -> String {
@@ -376,10 +378,22 @@ impl EInvoice {
         p.contains("minimum") || p.contains("basicwl")
     }
 
-    /// Rechnet nach und sucht fehlende Pflichtangaben. Leere Liste heißt: nichts gefunden.
+    /// Betrag in der Währung der Rechnung
+    pub fn geld(&self, c: Cents) -> String {
+        match self.currency.as_str() {
+            "" | "EUR" => Land::De.geld(c),
+            "CHF" => Land::Ch.geld(c),
+            w => format!("{} {w}", money::fmt(c)),
+        }
+    }
+
+    /// Rechnet nach und sucht fehlende Pflichtangaben, aus Sicht einer deutschen Firma. Leere Liste heißt: nichts gefunden.
     pub fn problems(&self) -> Vec<String> {
+        self.probleme(Land::De)
+    }
+    pub fn probleme(&self, land: Land) -> Vec<String> {
         let mut w = vec![];
-        let eur = money::fmt;
+        let eur = |c: Cents| self.geld(c);
         if self.short_profile() {
             w.push("Die Datei enthält nur ein Kurzprofil ohne Positionen. Es gilt nicht als E-Rechnung, maßgeblich ist das PDF.".to_string());
         } else {
@@ -387,21 +401,21 @@ impl EInvoice {
             if self.lines.is_empty() {
                 w.push("In der E-Rechnung fehlen die Positionen.".into());
             } else if (sum - self.line_total).abs() > 1 {
-                w.push(format!("Die Positionen ergeben {} €, in der Summe stehen {} €.", eur(sum), eur(self.line_total)));
+                w.push(format!("Die Positionen ergeben {}, in der Summe stehen {}.", eur(sum), eur(self.line_total)));
             }
         }
         if !self.short_profile() && self.line_total - self.allowances + self.charges != self.net {
-            w.push(format!("Die Nettosumme {} € passt nicht zu Positionen, Nachlässen und Zuschlägen.", eur(self.net)));
+            w.push(format!("Die Nettosumme {} passt nicht zu Positionen, Nachlässen und Zuschlägen.", eur(self.net)));
         }
         if self.net + self.tax != self.gross {
-            w.push(format!("Netto {} € und Steuer {} € ergeben nicht den Gesamtbetrag {} €.", eur(self.net), eur(self.tax), eur(self.gross)));
+            w.push(format!("Netto {} und Steuer {} ergeben nicht den Gesamtbetrag {}.", eur(self.net), eur(self.tax), eur(self.gross)));
         }
         if !self.taxes.is_empty() && self.taxes.iter().map(|t| t.tax).sum::<Cents>() != self.tax {
             w.push("Die Steuerbeträge je Satz ergeben nicht die Steuersumme.".into());
         }
-        for t in self.taxes.iter().filter(|t| matches!(t.rate, 7 | 19)) {
+        for t in self.taxes.iter().filter(|t| t.rate != Satz::NULL && crate::land::ALLE.iter().any(|l| l.regeln().saetze.contains(&t.rate.in_zehnteln()))) {
             if (money::tax_from_net(t.base, t.rate) - t.tax).abs() > 1 {
-                w.push(format!("{} % auf {} € wären {} € Steuer, ausgewiesen sind {} €.", t.rate, eur(t.base), eur(money::tax_from_net(t.base, t.rate)), eur(t.tax)));
+                w.push(format!("{} % auf {} wären {} Steuer, ausgewiesen sind {}.", t.rate, eur(t.base), eur(money::tax_from_net(t.base, t.rate)), eur(t.tax)));
             }
         }
         let mut miss = vec![];
@@ -416,18 +430,21 @@ impl EInvoice {
         if !miss.is_empty() {
             w.push(format!("In der E-Rechnung fehlt: {}.", miss.join(", ")));
         }
-        if !self.currency.is_empty() && self.currency != "EUR" {
-            w.push(format!("Die Rechnung lautet auf {}. Trage den Betrag in Euro ein.", self.currency));
-        }
+        // Bei fremder Währung fragt der Beleg selbst nach dem Betrag, siehe documents.rs
         if self.prepaid != 0 {
-            w.push(format!("Vom Gesamtbetrag sind {} € schon angezahlt, offen sind {} €.", eur(self.prepaid), eur(self.due)));
+            w.push(format!("Vom Gesamtbetrag sind {} schon angezahlt, offen sind {}.", eur(self.prepaid), eur(self.due)));
         }
         let cat = |c: &str| self.taxes.iter().any(|t| t.category == c);
-        if cat("AE") && self.seller.country == "DE" {
-            w.push("Der Lieferant sitzt im Inland und verweist auf die Steuerschuld des Empfängers (§ 13b UStG). Prüfe den Steuerschlüssel mit deiner Steuerberatung.".into());
+        let worte = &land.regeln().worte;
+        if cat("AE") && self.seller.country == land.id() {
+            w.push(format!("Der Lieferant sitzt im Inland und verweist auf die Steuerschuld des Empfängers ({}). Prüfe den Steuerschlüssel mit {}.", worte.empfaengersteuer, worte.mit_berater));
         }
         if cat("K") {
-            w.push("Innergemeinschaftliche Lieferung: Wähle beim Steuerschlüssel „Innergem. Erwerb“.".into());
+            w.push(match land {
+                Land::De => "Innergemeinschaftliche Lieferung: Wähle beim Steuerschlüssel „Innergem. Erwerb“.",
+                Land::At => "Innergemeinschaftliche Lieferung: Wähle beim Steuerschlüssel „Ig Erwerb“ mit dem Satz, der in Österreich gilt.",
+                Land::Ch => "Der Lieferant hat steuerfrei ausgeführt. Die Einfuhrsteuer steht auf dem Beleg des Zolls, nicht auf dieser Rechnung.",
+            }.into());
         }
         w
     }
@@ -458,29 +475,42 @@ impl EInvoice {
         put("doc_date", self.date.clone(), 99, hint);
         put("service_date", if self.service_date.is_empty() { self.period.1.clone() } else { self.service_date.clone() }, 99, hint);
         put("due_date", self.due_date.clone(), 99, hint);
-        let foreign = !self.currency.is_empty() && self.currency != "EUR";
-        put("gross", self.gross.to_string(), if foreign { 30 } else { 99 }, if foreign { "Fremde Währung, bitte in Euro eintragen" } else { hint });
-        put("tax_amount", self.tax.to_string(), 99, hint);
+        let land = ctx.land;
+        let own_currency = land.regeln().waehrung;
+        let foreign = self.currency != own_currency && !(self.currency.is_empty() && own_currency == "EUR");
+        if !foreign {
+            put("gross", self.gross.to_string(), 99, hint);
+        }
+        put("tax_amount", if foreign { "0".into() } else { self.tax.to_string() }, 99, hint);
         put("iban", if crate::extract::iban_ok(&self.iban) { self.iban.clone() } else { String::new() }, 99, hint);
         put("vat_id", clean(&other.vat_id), 99, hint);
-        let mut by: std::collections::BTreeMap<i64, (Cents, Cents)> = Default::default();
+        let mut by: std::collections::BTreeMap<Satz, (Cents, Cents)> = Default::default();
         for t in &self.taxes {
             let x = by.entry(t.rate).or_default();
             *x = (x.0 + t.base + t.tax, x.1 + t.tax);
         }
         if by.is_empty() {
-            by.insert(0, (self.gross, self.tax));
+            by.insert(Satz::NULL, (self.gross, self.tax));
         }
         // Rundung und Differenzen gehen in den höchsten Satz, damit die Aufteilung den Gesamtbetrag trifft
         let rest = self.gross - by.values().map(|v| v.0).sum::<Cents>();
         if let Some(mut last) = by.last_entry() {
             last.get_mut().0 += rest;
         }
-        put("tax_rate", by.keys().rev().map(|r| r.to_string()).collect::<Vec<_>>().join("+"), 99, hint);
+        put("tax_rate", by.keys().rev().map(|r| r.text()).collect::<Vec<_>>().join("+"), 99, hint);
         out.taxes = by.iter().rev().map(|(r, v)| TaxPart { rate: *r, gross: v.0, tax: v.1 }).collect();
         let cat = |c: &str| self.taxes.iter().any(|t| t.category == c);
-        if cat("AE") && other.country != "DE" && !out.outgoing {
+        if cat("AE") && other.country != land.id() && !out.outgoing {
             out.reverse_charge = if EU.contains(&other.country.as_str()) { "eu" } else { "drittland" }.into();
+        }
+        if foreign {
+            (out.waehrung, out.original) = (if self.currency.is_empty() { "EUR".into() } else { self.currency.clone() }, self.gross);
+            out.fields.insert("gross".into(), Field { value: String::new(), confidence: 30, hint: format!("Die Rechnung lautet auf {}. Trage den Betrag in {own_currency} ein", out.waehrung), bbox: None });
+        }
+        if !out.outgoing {
+            let country = if other.country.is_empty() { herkunft::vat_land(&other.vat_id) } else { other.country.clone() };
+            let rates: Vec<Satz> = by.keys().copied().collect();
+            out.herkunft = herkunft::bestimmen(land, &rates, &herkunft::Spuren { nummer: &country, iban: &self.iban, waehrung: &out.waehrung, text: "" });
         }
         out.exempt = self.tax == 0 && !cat("AE") && !cat("K");
         out.contact_id = known.map(|c| c.id);
@@ -494,7 +524,7 @@ impl EInvoice {
 
     /// Lesbare Ansicht für Dateien ohne eigenes Bild
     pub fn view(&self) -> Vec<u8> {
-        let e = |c: Cents| format!("{} {}", money::fmt(c), if self.currency.is_empty() || self.currency == "EUR" { "€" } else { &self.currency });
+        let e = |c: Cents| self.geld(c);
         let s = &self.seller;
         let b = &self.buyer;
         let num = |s: &str| { let t = if s.contains('.') { s.trim_end_matches('0').trim_end_matches('.') } else { s }; t.replace('.', ",") };
@@ -513,7 +543,7 @@ impl EInvoice {
         }
         let mut sums = vec![("Nettobetrag".to_string(), e(self.net), false)];
         for t in &self.taxes {
-            sums.push((if t.rate == 0 { "ohne Umsatzsteuer".into() } else { format!("{} % USt auf {}", t.rate, money::fmt(t.base)) }, e(t.tax), false));
+            sums.push((if t.rate == Satz::NULL { "ohne Umsatzsteuer".into() } else { format!("{} % USt auf {}", t.rate, money::fmt(t.base)) }, e(t.tax), false));
         }
         sums.push(("Rechnungsbetrag".into(), e(self.gross), true));
         let reasons: Vec<String> = self.taxes.iter().map(|t| t.reason.clone()).filter(|r| !r.is_empty()).collect();
@@ -535,6 +565,7 @@ impl EInvoice {
             outro: reasons.into_iter().chain([self.terms.clone()]).chain(self.notes.iter().cloned()).filter(|x| !x.is_empty()).collect::<Vec<_>>().join("\n\n"),
             stamp: self.format_name().into(),
             qr: None,
+            zahlteil: None,
         })
     }
 }
@@ -655,7 +686,7 @@ pub fn to_xml(e: &EInvoice) -> String {
                     x.wrap("ram:ApplicableTradeTax", |x| {
                         x.el("ram:TypeCode", "VAT");
                         x.el("ram:CategoryCode", &l.category);
-                        x.el("ram:RateApplicablePercent", &l.rate.to_string());
+                        x.el("ram:RateApplicablePercent", &l.rate.text());
                     });
                     x.wrap("ram:SpecifiedTradeSettlementLineMonetarySummation", |x| x.el("ram:LineTotalAmount", &dec(l.net)));
                 });
@@ -702,7 +733,7 @@ pub fn to_xml(e: &EInvoice) -> String {
                     x.el("ram:ExemptionReason", &t.reason);
                     x.el("ram:BasisAmount", &dec(t.base));
                     x.el("ram:CategoryCode", &t.category);
-                    x.el("ram:RateApplicablePercent", &t.rate.to_string());
+                    x.el("ram:RateApplicablePercent", &t.rate.text());
                 });
             }
             if !e.terms.is_empty() || !e.due_date.is_empty() {
@@ -731,6 +762,7 @@ pub fn to_xml(e: &EInvoice) -> String {
 
 /// Baut die E-Rechnung zu einer eigenen Rechnung und nennt, was dafür noch fehlt.
 pub fn from_invoice(c: &Connection, co: &Company, id: i64) -> Res<(EInvoice, Vec<String>)> {
+    co.land.braucht("xrechnung")?;
     let v = row(c, "SELECT * FROM invoices WHERE id=? AND company_id=?", params![id, co.id])?.ok_or("Rechnung nicht gefunden.")?;
     let s = |v: &Value, k: &str| v[k].as_str().unwrap_or("").trim().to_string();
     if s(&v, "kind") == "angebot" {
@@ -745,8 +777,8 @@ pub fn from_invoice(c: &Connection, co: &Company, id: i64) -> Res<(EInvoice, Vec
     let items: Vec<Item> = serde_json::from_value(v["items"].clone()).unwrap_or_default();
     let t = invoices::totals(&items, &mode);
     let note = invoices::mode_note(co, &mode);
-    let category = |rate: i64| match (mode.as_str(), rate) { ("eudl", _) => "AE", ("igl", _) => "K", ("regel", 7 | 19) => "S", _ => "E" };
-    let reason = |rate: i64| match category(rate) { "AE" => "Reverse charge: Steuerschuldnerschaft des Leistungsempfängers".into(), "K" => "Intra-community supply: Steuerfreie innergemeinschaftliche Lieferung".into(), "E" if note.is_empty() => "Steuerfreie Leistung nach § 4 UStG".to_string(), "E" => note.trim_end_matches('.').to_string(), _ => String::new() };
+    let category = |rate: Satz| match mode.as_str() { "eudl" => "AE", "igl" => "K", "regel" if rate == 19.into() || rate == 7.into() => "S", _ => "E" };
+    let reason = |rate: Satz| match category(rate) { "AE" => "Reverse charge: Steuerschuldnerschaft des Leistungsempfängers".into(), "K" => "Intra-community supply: Steuerfreie innergemeinschaftliche Lieferung".into(), "E" if note.is_empty() => "Steuerfreie Leistung nach § 4 UStG".to_string(), "E" => note.trim_end_matches('.').to_string(), _ => String::new() };
     let storno = s(&v, "kind") == "storno";
     let due_date = if storno { String::new() } else { s(&v, "due_date") };
     let e = EInvoice {
@@ -772,12 +804,12 @@ pub fn from_invoice(c: &Connection, co: &Company, id: i64) -> Res<(EInvoice, Vec
         bic: s(&k, "bic").replace(' ', ""),
         preceding: match v["cancels"].as_i64() { Some(i) => text(c, "SELECT number FROM invoices WHERE id=?", params![i])?, None => String::new() },
         lines: items.iter().map(|i| {
-            let rate = if mode == "regel" { i.rate } else { 0 };
+            let rate = if mode == "regel" { i.rate } else { Satz::NULL };
             // Der Einzelpreis darf nicht negativ sein (BR-27). Das Vorzeichen wandert deshalb in die Menge, der Betrag der Position bleibt gleich.
             let (qty, price) = if i.price < 0 { (-i.qty, -i.price) } else { (i.qty, i.price) };
-            Line { text: i.text.trim().into(), qty: dec_qty(qty), unit: unit_code(&i.unit).into(), price: dec(price), net: i.net(), category: category(rate).into(), rate }
+            Line { text: i.text.trim().into(), qty: dec_qty(qty), unit: unit_code(&i.unit).into(), price: dec(price), net: i.net(), category: category(rate).into(), rate: rate.into() }
         }).collect(),
-        taxes: t.taxes.iter().map(|(r, n, x)| Tax { category: category(*r).into(), rate: *r, base: *n, tax: *x, reason: reason(*r) }).collect(),
+        taxes: t.taxes.iter().map(|(r, n, x)| Tax { category: category(*r).into(), rate: (*r).into(), base: *n, tax: *x, reason: reason(*r) }).collect(),
         line_total: t.net, net: t.net, tax: t.gross - t.net, gross: t.gross, due: t.gross,
         ..Default::default()
     };
@@ -864,7 +896,8 @@ mod tests {
         assert_eq!((cents("1234.5"), cents("0.005"), cents("-12.34"), cents("100"), cents("99.994")), (123450, 1, -1234, 10000, 9999));
         assert_eq!((day("20260131"), day("2026-01-31"), day("20261331")), ("2026-01-31".into(), "2026-01-31".into(), String::new()));
         assert_eq!((dec(-5), dec(123456), dec_qty(1500), dec_qty(2000), dec_qty(-500)), ("-0.05".into(), "1234.56".into(), "1.5".into(), "2".into(), "-0.5".into()));
-        assert_eq!((percent("19.00"), percent("7")), (19, 7));
+        assert_eq!((percent("19.00"), percent("7")), (19.into(), 7.into()));
+        assert_eq!((percent("8.1"), percent("4.90")), (Satz::zehntel(81), Satz::zehntel(49)));
         assert_eq!((unit_code("Std."), unit_code("Stück"), unit_code("Kiste")), ("HUR", "H87", "C62"));
     }
 
@@ -874,8 +907,8 @@ mod tests {
             syntax: "CII".into(), profile: XRECHNUNG.into(), type_code: "380".into(), number: "RE-1 & <2>".into(), date: "2026-12-01".into(), due_date: "2026-12-15".into(), service_date: "2026-11-30".into(), currency: "EUR".into(),
             seller: Party { name: "Müller & Söhne".into(), city: "Köln".into(), country: "DE".into(), vat_id: "DE123456789".into(), ..Default::default() },
             buyer: Party { name: "Kunde".into(), ..Default::default() },
-            lines: vec![Line { text: "Beratung\nVor Ort".into(), qty: "1.5".into(), unit: "HUR".into(), price: "80.00".into(), net: 12000, category: "S".into(), rate: 19 }],
-            taxes: vec![Tax { category: "S".into(), rate: 19, base: 12000, tax: 2280, reason: String::new() }],
+            lines: vec![Line { text: "Beratung\nVor Ort".into(), qty: "1.5".into(), unit: "HUR".into(), price: "80.00".into(), net: 12000, category: "S".into(), rate: 19.into() }],
+            taxes: vec![Tax { category: "S".into(), rate: 19.into(), base: 12000, tax: 2280, reason: String::new() }],
             line_total: 12000, net: 12000, tax: 2280, gross: 14280, due: 14280, ..Default::default()
         };
         let b = parse(to_xml(&e).as_bytes()).unwrap();

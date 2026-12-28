@@ -39,7 +39,7 @@ const Coach = ({ onClose }: { onClose: () => void }) => (
 )
 
 export function Inbox() {
-  const { params, bump, toast, company, counts, settings, setSetting, go } = useApp()
+  const { params, bump, toast, company, counts, settings, setSetting, go, kann } = useApp()
   const guide = useSteps()
   const coach = settings.einweisung !== 'fertig'
   const { data: list, error } = useLoad<Json[]>('doc.list', { status: 'neu' })
@@ -113,7 +113,7 @@ export function Inbox() {
       {!list ? <Loading error={error} /> : !list.length && booked && counts.setup.booked && guide?.next ? (
         <div className="dropzone"><Empty icon={<PartyPopper size={34} />} title="Geschafft, dein Beleg ist gebucht" action={<div className="row"><Button kind="primary" icon={<ArrowRight size={15} />} onClick={() => go('home')}>Weiter: {guide.next.title}</Button><UploadButton kind="plain" /></div>}>So funktioniert es mit jedem weiteren Beleg. Konto und Steuer merke ich mir für diesen Lieferanten.</Empty></div>
       ) : !list.length ? (
-        <div className="dropzone"><Empty icon={<InboxIcon size={34} />} title="Kein Beleg wartet" action={<div className="row"><UploadButton /><Button icon={<Download size={15} />} busy={samples.busy} onClick={samples.save}>Beispieldateien sichern</Button></div>}>
+        <div className="dropzone"><Empty icon={<InboxIcon size={34} />} title="Kein Beleg wartet" action={<div className="row"><UploadButton />{kann('beispiele') && <Button icon={<Download size={15} />} busy={samples.busy} onClick={samples.save}>Beispieldateien sichern</Button>}</div>}>
           Zieh PDF-Dateien oder Fotos ins Fenster. {company.is_demo ? 'Mit den Beispieldateien kannst du es gleich ausprobieren.' : 'Ich lese Lieferant, Datum, Betrag und Steuer aus und schlage ein Konto vor.'}
         </Empty></div>
       ) : (

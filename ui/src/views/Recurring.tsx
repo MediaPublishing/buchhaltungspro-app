@@ -4,13 +4,13 @@ import { useAction, useApp, useLoad, vatStatus } from '../app'
 import { date, eur, plural, today } from '../fmt'
 import { call, type Json } from '../host'
 import { Amount, Button, DateInput, Empty, Field, Loading, Modal, Page, rowProps, Select, Tag, TextInput } from '../ui'
-import { ItemsEditor, modeOptions, sumOf } from './Invoices'
+import { homeMode, ItemsEditor, modeOptions, modeWechsel, startSatz, sumOf } from './Invoices'
 
 const EVERY: [string, string][] = [['1', 'jeden Monat'], ['2', 'alle 2 Monate'], ['3', 'jedes Quartal'], ['6', 'jedes Halbjahr'], ['12', 'jedes Jahr']]
 export const everyText = (n: number) => EVERY.find(([k]) => +k === n)?.[1] ?? `alle ${n} Monate`
 
 function Dialog({ r, onClose }: { r: Json; onClose: () => void }) {
-  const { bump, toast, company, go, ask } = useApp()
+  const { bump, toast, company, go, ask, land } = useApp()
   const { run, busy } = useAction()
   const { data: contacts } = useLoad<Json[]>('contact.list')
   const [f, setF] = useState<Json>(r)
@@ -33,21 +33,21 @@ function Dialog({ r, onClose }: { r: Json; onClose: () => void }) {
         <Field label="Nächste Rechnung am">{(id) => <DateInput id={id} value={f.next_date} onCommit={(v) => set({ next_date: v })} />}</Field>
         <Field label="Berechnet wird">{(id) => <Select id={id} value={f.arrears ? '1' : ''} onChange={(v) => set({ arrears: !!v })} options={[['', 'im Voraus'], ['1', 'nach Ablauf']]} />}</Field>
         <Field label="Endet am" hint="Leer heißt: läuft weiter.">{(id) => <DateInput id={id} value={f.end_date} onCommit={(v) => set({ end_date: v })} />}</Field>
-        <Field wide label="Umsatzsteuer">{(id) => <Select id={id} value={f.tax_mode} onChange={(x) => set({ tax_mode: x })} options={modeOptions(vatStatus(company), f.tax_mode)} />}</Field>
+        <Field wide label={land.worte.steuer}>{(id) => <Select id={id} value={f.tax_mode} onChange={(x) => set({ tax_mode: x, items: modeWechsel(land, f.items, x, f.next_date || today()) })} options={modeOptions(land, vatStatus(company), f.tax_mode)} />}</Field>
         <Field wide label="Einleitung" hint="{MONAT}, {JAHR}, {QUARTAL} und {ZEITRAUM} werden bei jeder Rechnung eingesetzt, auch in den Positionen.">{(id) => <textarea id={id} rows={2} value={f.intro} onChange={(e) => set({ intro: e.target.value })} />}</Field>
       </div>
-      <ItemsEditor items={f.items} regel={f.tax_mode === 'regel'} onChange={(items) => set({ items })} sums={sumOf(f.items, f.tax_mode)} />
+      <ItemsEditor items={f.items} mode={f.tax_mode} tag={f.next_date || today()} onChange={(items) => set({ items })} sums={sumOf(f.items, f.tax_mode)} />
       <label className="check-line"><input type="checkbox" checked={!!f.auto} onChange={(e) => set({ auto: e.target.checked })} /><span>Rechnung gleich stellen und buchen<small>Sonst liegt sie als Entwurf bereit und du stellst sie selbst. Verschicken musst du sie in beiden Fällen.</small></span></label>
     </Modal>
   )
 }
 
 export function Recurring() {
-  const { bump, go, company, params } = useApp()
+  const { bump, go, company, params, land } = useApp()
   const { run } = useAction()
   const { data, error } = useLoad<Json[]>('recurring.list')
-  const home = vatStatus(company)
-  const blank = { label: '', contact_id: null, tax_mode: home, intro: 'wir berechnen für {MONAT} {JAHR}:', outro: '', items: [{ text: '', qty: 1000, unit: 'Monat', price: 0, rate: home === 'regel' ? 19 : 0 }], every: 1, next_date: today(), end_date: '', arrears: false, auto: false }
+  const home = homeMode(land, vatStatus(company))
+  const blank = { label: '', contact_id: null, tax_mode: home, intro: 'wir berechnen für {MONAT} {JAHR}:', outro: '', items: [{ text: '', qty: 1000, unit: 'Monat', price: 0, rate: startSatz(land, home, today()) }], every: 1, next_date: today(), end_date: '', arrears: false, auto: false }
   const [edit, setEdit] = useState<Json | null>(params?.new ? blank : null)
   const live = (data ?? []).filter((r) => r.active && !r.done)
   const month = Math.round(live.reduce((s, r) => s + r.gross / r.every, 0))

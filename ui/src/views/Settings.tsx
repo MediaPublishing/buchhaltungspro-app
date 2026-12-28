@@ -1,9 +1,10 @@
 import { FolderInput, Plus, Unplug } from 'lucide-react'
 import { useState } from 'react'
-import { EXEMPT, useAction, useApp, useLoad, vatStatus, type Account } from '../app'
-import { dateTime, plural } from '../fmt'
+import { formHinweis, kannLand, useAction, useApp, useLoad, vatStatus, type Account, type Land } from '../app'
+import { dateTime, plural, satz } from '../fmt'
+import { saldoListe } from './Start'
 import { call, DEVICE, keyLabel, pickFolder, type Json } from '../host'
-import { AccountPicker, Button, Empty, Field, Loading, Modal, Page, rowProps, SearchInput, Segmented, Select, Tag, TextInput, Unchecked } from '../ui'
+import { AccountPicker, Button, Empty, Field, Loading, Modal, MoneyInput, Page, rowProps, SearchInput, Segmented, Select, Tag, TextInput, Unchecked } from '../ui'
 import { useSamples } from './Inbox'
 import { openReport } from '../report'
 import { VaultCard } from './Vault'
@@ -15,33 +16,75 @@ export const SHORTCUTS: [string, [string, string][]][] = [
   ['Belegeingang', [['↑ ↓', 'Beleg wechseln'], ['⌥↑ ⌥↓', 'Beleg wechseln, auch aus einem Feld heraus'], ['↩', 'In die Felder springen'], ['⇥', 'Nächstes Feld'], ['A', 'Konto ändern'], ['⌘↩', 'Buchen und weiter zum nächsten'], ['⌘⌫', 'Beleg verwerfen'], ['Esc', 'Feld verlassen']]],
   ['Aufgaben', [['↑ ↓', 'Zahlung wechseln'], ['↩', 'Obersten Vorschlag annehmen']]],
 ]
-export const Shortcuts = () => <div className="shortcuts">{SHORTCUTS.map(([t, l]) => <section key={t}><h3>{t}</h3><dl>{l.map(([k, d]) => <div key={k}><dt>{keyLabel(k).split(' ').map((x, i) => (x === 'bis' ? ' bis ' : <kbd key={i}>{x}</kbd>))}</dt><dd>{d}</dd></div>)}</dl></section>)}</div>
+export const Shortcuts = () => {
+  const { kann } = useApp()
+  return <div className="shortcuts">{SHORTCUTS.map(([t, l]) => <section key={t}><h3>{t}</h3><dl>{l.filter(([k]) => k !== '⌘N' || kann('rechnungen')).map(([k, d]) => <div key={k}><dt>{keyLabel(k).split(' ').map((x, i) => (x === 'bis' ? ' bis ' : <kbd key={i}>{x}</kbd>))}</dt><dd>{d}</dd></div>)}</dl></section>)}</div>
+}
+
+/** Buchungsland. Es lässt sich nur ändern, solange die Firma leer ist, das entscheidet der Rechenkern. */
+function LandCard() {
+  const { company, land, laender, bump, toast, ask, go, newCompany } = useApp()
+  const { run, busy } = useAction()
+  const { data, error } = useLoad('land.vorschau', { land: land.id })
+  const change = (ziel: string) => run(async () => {
+    const v = await call('land.vorschau', { land: ziel }), name = laender.find((l) => l.id === ziel)!.name
+    if (v.sperre) return void toast(v.sperre, { error: true })
+    if (!(await ask({ title: `Land auf ${name} ändern?`, text: v.text, ok: 'Land ändern' }))) return
+    await call('land.wechseln', { land: ziel })
+    bump(); toast(`${company.name} wird jetzt mit den Regeln für ${name} geführt.`); go('settings')
+  })
+  return <section className="card"><h2>Land</h2>
+    <Field label="Land der Buchhaltung" hint={data?.sperre ? undefined : 'Danach richten sich Währung, Konten und Steuer. Das Land in der Anschrift hat darauf keinen Einfluss.'}>{(id) => <Select id={id} value={land.id} disabled={!data || !!data.sperre || busy} onChange={change} options={laender.map((l) => [l.id, `${l.name} (${l.waehrung})`])} />}</Field>
+    {error && <p className="notice">{error}</p>}
+    {data?.sperre && <><p className="soft gap">{data.sperre}</p><Button icon={<Plus size={15} />} onClick={newCompany}>Neue Firma anlegen</Button></>}
+    {land.hinweis && <p className="notice gap">{land.hinweis}</p>}</section>
+}
+
+/** Bewilligte Saldosteuersätze. Bei mehreren gehört zu jedem Erlöskonto einer. */
+function Saldo({ update }: { update: (x: Json) => void }) {
+  const { company, accounts } = useApp()
+  const saetze: string[] = company.saldo?.saetze ?? [], konten: Record<string, string> = company.saldo?.konten ?? {}
+  const erloese = accounts.filter((a) => a.kind === 'ertrag' && (a.used > 0 || a.usual !== 'OHNE' || konten[a.no]))
+  return <section className="card"><h2>Saldosteuersatz</h2><div className="grid2">
+    <Field wide label="Bewilligter Saldosteuersatz in Prozent" hint="So, wie er in der Bewilligung der ESTV steht. Mehrere Sätze trennst du mit einem Strichpunkt.">{(id) => <TextInput id={id} value={saetze.map(satz).join('; ')} placeholder="Zum Beispiel 6,2" onCommit={(v) => update({ saldo: { saetze: saldoListe(v), konten } })} />}</Field></div>
+    {saetze.length > 1 && <><h3>Welcher Satz gilt für welches Erlöskonto?</h3><p className="soft">Ohne Zuordnung rechnet die App für dieses Konto keine Steuer und sagt das in der Abrechnung.</p><div className="grid2">{erloese.map((a) => <Field key={a.no} label={`${a.no} ${a.name}`}>{(id) => <Select id={id} value={konten[a.no] ?? ''} onChange={(v) => update({ saldo: { saetze, konten: { ...konten, [a.no]: v } } })} options={[['', 'noch nicht zugeordnet'], ...saetze.map((s): [string, string] => [s, `${satz(s)} %`])]} />}</Field>)}</div></>}
+  </section>
+}
 
 function Company() {
-  const { company: c, bump, toast } = useApp()
+  const { company: c, land, kann, bump, toast } = useApp()
+  const { texte: t, worte: w } = land
   const { run } = useAction()
   const update = async (x: Json, done = 'Gespeichert.') => { if (await run(() => call('company.update', x).then(() => true))) { bump(); toast(done) } else setRev((r) => r + 1) }
   const save = (k: string) => (v: unknown) => update({ [k]: v })
   const status = vatStatus(c)
-  const setStatus = (v: string) => update(v === 'klein' ? { small_business: true } : v === 'regel' ? { small_business: false, vat_exempt: '' } : { vat_exempt: v }, 'Gespeichert. Vorschläge für offene Belege richten sich jetzt danach.')
+  const setStatus = (v: string) => update(v === 'klein' ? { small_business: true } : v === 'regel' ? { small_business: false, vat_exempt: '', vat_mode: '' } : ['saldo', 'keine'].includes(v) ? { vat_mode: v } : { vat_exempt: v === 'befreit' ? 'andere' : v }, 'Gespeichert. Vorschläge für offene Belege richten sich jetzt danach.')
+  // Wo das Land die Gründe einzeln kennt, steht jeder zur Wahl. Sonst trägt der Nutzer die Ziffer daneben ein.
+  const gruende = land.befreiungen
+  const statusListe = t.status.flatMap(([k, l]): [string, string][] => (k !== 'befreit' || !gruende.length ? [[k, l]] : gruende.map(([g, name]) => [g, g === 'andere' ? `Nein, steuerfrei: ${name}` : `${l}: ${name}`])))
+  const saldo = status === 'saldo', perioden = land.perioden.filter(([p]) => (p === 'halbjahr') === saldo)
   // Abgelehnte Eingaben springen auf den gespeicherten Wert zurück
   const [rev, setRev] = useState(0)
   const text = (k: string, label: string, wide = false, hint?: string) => <Field label={label} wide={wide} hint={hint}>{(id) => <TextInput key={rev} id={id} value={c[k]} onCommit={save(k)} />}</Field>
   const num = (k: string, label: string, hint?: string) => <Field label={label} hint={hint}>{(id) => <TextInput key={rev} id={id} inputMode="numeric" value={String(c[k])} onCommit={(v) => (/^\d+$/.test(v.trim()) ? save(k)(+v) : (toast('Bitte eine ganze Zahl eingeben.', { error: true }), setRev((r) => r + 1)))} />}</Field>
   return <>
-    <section className="card"><h2>Firma</h2><div className="grid2">{text('name', 'Name')}{text('legal_form', 'Rechtsform')}{text('owner', 'Inhaber oder Geschäftsführung')}{text('street', 'Straße und Hausnummer')}{text('zip', 'PLZ')}{text('city', 'Ort')}{text('email', 'E-Mail')}{text('phone', 'Telefon')}{text('tax_no', 'Steuernummer')}{text('vat_id', 'USt-IdNr.')}</div></section>
-    <section className="card"><h2>Umsatzsteuer</h2><div className="grid2">
-      <Field wide label="Umsatzsteuer auf deinen Rechnungen" hint={status === 'regel' ? undefined : 'Du ziehst keine Vorsteuer ab. Bei Leistungen aus dem Ausland buche ich die Steuer, die du dem Finanzamt schuldest.'}>{(id) => <Select key={rev} id={id} value={status === 'befreit' ? c.vat_exempt : status} onChange={setStatus} options={[['regel', 'Ja, 19 % oder 7 %'], ['klein', 'Nein, Kleinunternehmer nach § 19 UStG'], ...EXEMPT.map(([k, l]) => [k, k === 'andere' ? `Nein, steuerfrei: ${l}` : `Nein, steuerfrei nach § 4 UStG: ${l}`] as [string, string])]} />}</Field>
-      {status === 'regel' && <Field label="Besteuerung" hint={c.vat_method === 'ist' ? 'Die Steuer wird fällig, wenn der Kunde zahlt.' : 'Die Steuer wird mit der Rechnung fällig.'}>{(id) => <Select id={id} value={c.vat_method} onChange={save('vat_method')} options={[['soll', 'Nach vereinbarten Entgelten (Soll)'], ['ist', 'Nach vereinnahmten Entgelten (Ist)']]} />}</Field>}
-      <Field label="Voranmeldung" hint={status === 'regel' ? undefined : 'Nur nötig, wenn du für den Zeitraum Steuer schuldest.'}>{(id) => <Select id={id} value={c.vat_period} onChange={save('vat_period')} options={[['monat', 'Monatlich'], ['quartal', 'Vierteljährlich']]} />}</Field></div></section>
-    <section className="card"><h2>Rechnungen</h2><div className="grid2">{text('invoice_prefix', 'Kürzel der Rechnungsnummer', false, `Nächste Nummer: ${c.invoice_prefix}-${new Date().getFullYear()}-${String(c.invoice_next).padStart(4, '0')}`)}{num('invoice_next', 'Nächste laufende Nummer')}{num('payment_days', 'Zahlungsziel in Tagen')}{text('bank_name', 'Bank')}{text('iban', 'IBAN')}{text('bic', 'BIC')}</div></section>
-    <section className="card"><h2>Kanzlei</h2><p className="soft">Beide Nummern bekommst du von deiner Steuerberatung. Sie stehen im Kopf der DATEV-Datei.</p><div className="grid2">{text('datev_berater', 'Beraternummer')}{text('datev_mandant', 'Mandantennummer')}</div></section>
+    <LandCard />
+    <section className="card"><h2>Firma</h2><div className="grid2">{text('name', 'Name')}{text('legal_form', 'Rechtsform', false, land.hinweis ? formHinweis(land, c.legal_form) || undefined : undefined)}{text('owner', 'Inhaber oder Geschäftsführung')}{text('street', 'Straße und Hausnummer')}{text('zip', 'PLZ')}{text('city', 'Ort')}{text('email', 'E-Mail')}{text('phone', 'Telefon')}{w.steuernummer && text('tax_no', w.steuernummer)}{text('vat_id', w.uid)}</div></section>
+    <section className="card"><h2>{w.steuer}</h2><div className="grid2">
+      <Field wide label={`${w.steuer} auf deinen Rechnungen`} hint={status === 'regel' ? undefined : t.ohne_abzug}>{(id) => <Select key={rev} id={id} value={status === 'befreit' && gruende.length ? c.vat_exempt : status} onChange={setStatus} options={statusListe} />}</Field>
+      {status === 'befreit' && !gruende.length && <Field wide label={t.ziffer} hint={t.ziffer_hilfe}>{(id) => <TextInput key={rev} id={id} value={c.vat_exempt === 'andere' ? '' : c.vat_exempt} onCommit={(v) => save('vat_exempt')(v.trim() || 'andere')} />}</Field>}
+      {(status === 'regel' || saldo) && <Field label="Besteuerung" hint={land.methoden.find((m) => m.id === c.vat_method)?.text}>{(id) => <Select id={id} value={c.vat_method} onChange={save('vat_method')} options={land.methoden.map((m) => [m.id, m.label])} />}</Field>}
+      <Field label={w.meldung_kurz} hint={status === 'regel' || saldo ? undefined : 'Nur nötig, wenn du für den Zeitraum Steuer schuldest.'}>{(id) => <Select id={id} value={c.vat_period} onChange={save('vat_period')} options={perioden} />}</Field></div></section>
+    {saldo && <Saldo update={update} />}
+    {land.gwg === null && <section className="card"><h2>Kleine Anschaffungen</h2><div className="grid2"><Field wide label="Bis zu diesem Betrag sofort als Aufwand buchen" hint={`Eine gesetzliche Grenze gibt es ${land.ort} nicht. Stimme den Betrag mit ${w.mit_berater} ab. Mit 0 schlägt die App nichts vor.`}>{(id) => <MoneyInput key={rev} id={id} value={c.gwg_limit ?? 0} onCommit={(v) => save('gwg_limit')(v > 0 ? v : null)} />}</Field></div></section>}
+    {kann('rechnungen') && <section className="card"><h2>Rechnungen</h2><div className="grid2">{text('invoice_prefix', 'Kürzel der Rechnungsnummer', false, `Nächste Nummer: ${c.invoice_prefix}-${new Date().getFullYear()}-${String(c.invoice_next).padStart(4, '0')}`)}{num('invoice_next', 'Nächste laufende Nummer')}{num('payment_days', 'Zahlungsziel in Tagen')}{text('bank_name', 'Bank')}{text('iban', 'IBAN')}{text('bic', 'BIC')}</div></section>}
+    {kann('datev') && <section className="card"><h2>Kanzlei</h2><p className="soft">Beide Nummern bekommst du von deiner Steuerberatung. Sie stehen im Kopf der DATEV-Datei.</p><div className="grid2">{text('datev_berater', 'Beraternummer')}{text('datev_mandant', 'Mandantennummer')}</div></section>}
   </>
 }
 
 const KINDS: Record<string, string> = { aufwand: 'Aufwand', ertrag: 'Ertrag', aktiv: 'Vermögen', passiv: 'Schulden', eigen: 'Eigenkapital' }
 function Chart() {
-  const { accounts, company, bump, toast, go } = useApp()
+  const { accounts, company, land, bump, toast, go } = useApp()
   const { run, busy } = useAction()
   const [q, setQ] = useState('')
   const [add, setAdd] = useState<Json | null>(null)
@@ -50,9 +93,9 @@ function Chart() {
   return <>
     {add && <Modal title="Konto anlegen" onClose={() => setAdd(null)} foot={<><Button onClick={() => setAdd(null)}>Abbrechen</Button><Button kind="primary" busy={busy} onClick={save}>Anlegen</Button></>}><div className="grid2">
       <Field label="Nummer">{(id) => <TextInput id={id} live inputMode="numeric" maxLength={4} value={add.no} onCommit={(v) => setAdd((x: Json) => ({ ...x, no: v }))} />}</Field><Field label="Bezeichnung">{(id) => <TextInput id={id} live value={add.name} onCommit={(v) => setAdd((x: Json) => ({ ...x, name: v }))} />}</Field>
-      <Field wide label="Ähnlich wie" hint="Das Vorbild bestimmt, wo das neue Konto in EÜR und BWA steht.">{(id) => <AccountPicker id={id} value={add.like} onChange={(a: Account) => setAdd((x: Json) => ({ ...x, like: a.no }))} />}</Field></div></Modal>}
-    <Unchecked id="steuer2027" />
-    <div className="filters"><SearchInput value={q} onChange={setQ} placeholder="Nummer oder Bezeichnung" /><Tag>{company.chart}</Tag><i className="grow" /><Button icon={<Plus size={15} />} onClick={() => setAdd({ no: '', name: '', like: '' })}>Konto anlegen</Button></div>
+      <Field wide label="Ähnlich wie" hint={`Das Vorbild bestimmt, wo das neue Konto in ${land.worte.ergebnis} und BWA steht.`}>{(id) => <AccountPicker id={id} value={add.like} onChange={(a: Account) => setAdd((x: Json) => ({ ...x, like: a.no }))} />}</Field></div></Modal>}
+    {land.hinweis ? <p className="notice">{land.hinweis}</p> : <Unchecked id="steuer2027" />}
+    <div className="filters"><SearchInput value={q} onChange={setQ} placeholder="Nummer oder Bezeichnung" /><Tag>{land.rahmen.find(([k]) => k === company.chart)?.[1] ?? company.chart}</Tag><i className="grow" /><Button icon={<Plus size={15} />} onClick={() => setAdd({ no: '', name: '', like: '' })}>Konto anlegen</Button></div>
     <table className="list"><thead><tr><th>Konto</th><th>Bezeichnung</th><th>Art</th><th>Steuer</th><th className="r">Buchungen</th></tr></thead><tbody>{list.map((a) => <tr key={a.no} {...rowProps(() => go('reports', { id: 'konto', account: a.no }))}><td className="num"><b>{a.no}</b></td><td>{a.name}{a.custom ? <Tag tone="blue">eigenes</Tag> : null}</td><td className="soft">{KINDS[a.kind]}</td><td className="soft">{a.auto ? 'fest hinterlegt' : ''}</td><td className="r num">{a.used || ''}</td></tr>)}</tbody></table>
   </>
 }
@@ -71,23 +114,23 @@ function Rules() {
 }
 
 function Data() {
-  const { toast, company, companies, switchCompany, go } = useApp()
+  const { toast, company, companies, land, kann, switchCompany, go } = useApp()
   const { run, busy } = useAction()
   const samples = useSamples()
-  const demo = (chart: string) => run(async () => { const r = await call('company.create', { demo: true, chart }); await switchCompany(r.id); toast(`Neue Demo-Firma mit ${chart} angelegt.`) })
+  const demo = (chart: string, mit: string) => run(async () => { const r = await call('company.create', { demo: true, land: land.id, chart }); await switchCompany(r.id); toast(`Neue Demo-Firma ${mit} angelegt.`) })
   return <>
     <VaultCard />
-    <section className="card"><h2>Umstieg von einem anderen Programm</h2><p>Übernimm Kontakte, Anfangsbestände, offene Posten und Buchungen aus CSV, Excel oder einem DATEV-Buchungsstapel. Du siehst vorher alles in einer Vorschau und kannst den Import zurücknehmen.</p><Button icon={<FolderInput size={15} />} onClick={() => go('umstieg')}>Daten übernehmen</Button></section>
+    <section className="card"><h2>Umstieg von einem anderen Programm</h2><p>Übernimm Kontakte, Anfangsbestände, offene Posten und Buchungen aus {kann('datev') ? 'CSV, Excel oder einem DATEV-Buchungsstapel' : 'CSV oder Excel'}. Du siehst vorher alles in einer Vorschau und kannst den Import zurücknehmen.</p><Button icon={<FolderInput size={15} />} onClick={() => go('umstieg')}>Daten übernehmen</Button></section>
     <section className="card"><h2>So gehen wir mit deinen Daten um</h2><ul className="facts">
       <li>Die Buchhaltung liegt in einer Datei auf diesem {DEVICE}. Es gibt kein Konto bei uns und keine Nutzungsstatistik.</li>
       <li>Die Texterkennung läuft lokal. Ohne AI gehen ins Internet nur die verschlüsselte Sicherung und Rückmeldungen, wenn du sie einschaltest oder abschickst, und die Suche nach Updates. Von selbst sucht die App nur, wenn du zugestimmt hast, und höchstens einmal am Tag. Das änderst du unten.</li>
       <li>AI ist von Haus aus aus. Wählst du unter „AI-Zugriff“ einen Anbieter, gehen Daten erst an ihn, wenn du sie gesehen und zugestimmt hast. Verbindest du deine eigene AI-App, kann sie abrufen, was du freigibst, und schickt es in der Regel an ihren Anbieter.</li>
       <li>Sicherungen werden vor dem Ablegen verschlüsselt (XChaCha20-Poly1305, Schlüssel aus deinem Kennwort mit Argon2id).</li>
-      <li>Buchungsbelege bewahrst du acht Jahre auf, Bücher und Abschlüsse zehn. Lösche deshalb alte Sicherungen nicht von Hand.</li>
-    </ul><p className="soft">Das hilft dir bei der DSGVO, ersetzt aber weder dein Verzeichnis der Verarbeitungen noch den Vertrag mit deinem Cloud-Dienst.</p></section>
+      <li>{land.texte.aufbewahrung}</li>
+    </ul><p className="soft">{land.texte.datenschutz}</p></section>
     <UpdateCard />
     <Feedback />
-    <section className="card"><h2>Ausprobieren</h2><p>Die Beispieldateien sind frei erfunden: Belege, ein Kassenbon als Foto und Kontoauszüge als CSV und CAMT.053.</p><div className="row"><Button busy={samples.busy} onClick={samples.save}>Beispieldateien sichern</Button><Button busy={busy} onClick={() => demo('SKR03')}>Frische Demo mit SKR03</Button><Button busy={busy} onClick={() => demo('SKR04')}>Frische Demo mit SKR04</Button></div><p className="soft">Du hast {companies.length} {companies.length === 1 ? 'Firma' : 'Firmen'}, aktiv ist {company.name}.</p></section>
+    {kann('beispiele') && <section className="card"><h2>Ausprobieren</h2><p>Die Beispieldateien sind frei erfunden: Belege, ein Kassenbon als Foto und Kontoauszüge als CSV und CAMT.053.</p><div className="row"><Button busy={samples.busy} onClick={samples.save}>Beispieldateien sichern</Button>{land.rahmen.map(([id, name]) => { const mit = land.rahmen.length > 1 ? `mit ${name}` : `für Firmen ${land.ort}`; return <Button key={id} busy={busy} onClick={() => demo(id, mit)}>Frische Demo {mit}</Button> })}</div><p className="soft">Du hast {companies.length} {companies.length === 1 ? 'Firma' : 'Firmen'}, aktiv ist {company.name}.</p></section>}
   </>
 }
 
@@ -119,18 +162,23 @@ function Look() {
   return <><section className="card"><h2>Darstellung</h2><Segmented label="Farbschema" value={settings.theme ?? 'system'} onChange={(v) => setSetting('theme', v)} options={[['system', `Wie der ${DEVICE}`], ['light', 'Hell'], ['dark', 'Dunkel']]} /></section><section className="card"><h2>Tastaturkürzel</h2><Shortcuts /></section></>
 }
 
-const LINKS: [string, string][] = [['Bankverbindung', 'Umsätze kommen bisher über importierte Auszüge (CSV oder CAMT.053).'], ['ELSTER', 'Die Voranmeldung ist eine Vorschau. Die Werte überträgst du selbst.'], ['Überweisungen', 'Zahlungen gibst du im Online-Banking frei, per SEPA-Datei oder GiroCode.'], ['DATEV', 'Du sicherst den Buchungsstapel als Datei und gibst sie deiner Kanzlei.'], ['E-Mail', 'Rechnungen, E-Rechnungen und Mahnungen sicherst du als Datei und verschickst sie selbst.']]
+/** Was noch von Hand geht. Der letzte Eintrag nennt die Funktion, ohne die es die Zeile im Land nicht gibt. */
+const links = (l: Land): [string, string, string?][] => [
+  ['Bankverbindung', 'Umsätze kommen bisher über importierte Auszüge (CSV oder CAMT.053).'], [l.worte.portal, `Die ${l.worte.meldung_kurz} ist eine Vorschau. Die Werte überträgst du selbst.`], ['Überweisungen', kannLand(l, 'giro') ? 'Zahlungen gibst du im Online-Banking frei, per SEPA-Datei oder GiroCode.' : 'Zahlungen gibst du im E-Banking frei, per Zahlungsdatei (pain.001).'],
+  ['DATEV', 'Du sicherst den Buchungsstapel als Datei und gibst sie deiner Kanzlei.', 'datev'], [l.worte.berater, 'Du sicherst die Buchungen als CSV oder Excel und gibst sie selbst weiter.', 'buchungsliste'],
+  ['E-Mail', `Rechnungen${kannLand(l, 'xrechnung') ? ', E-Rechnungen' : ''} und Mahnungen sicherst du als Datei und verschickst sie selbst.`, 'rechnungen'],
+]
 
 export function Settings() {
-  const { params, company } = useApp()
+  const { params, company, land, kann } = useApp()
   const [tab, setTab] = useState<string>(params?.tab ?? 'firma')
   return (
     <Page title="Einstellungen" sub={company.name}>
-      <div className="filters"><Segmented label="Bereich" value={tab} onChange={setTab} options={[['firma', 'Firma'], ['konten', 'Kontenrahmen'], ['regeln', 'Gelernte Regeln'], ['links', 'Verbindungen'], ['ai', 'AI-Zugriff'], ['look', 'Darstellung'], ['daten', 'Sicherung und Daten']]} /></div>
+      <div className="filters"><Segmented label="Bereich" value={tab} onChange={setTab} options={[['firma', 'Firma und Steuer'], ['konten', 'Kontenrahmen'], ['regeln', 'Gelernte Regeln'], ['links', 'Verbindungen'], ['ai', 'AI-Zugriff'], ['look', 'Darstellung'], ['daten', 'Sicherung und Daten']]} /></div>
       <div className="settings">
         {tab === 'firma' && <Company />}{tab === 'konten' && <Chart />}{tab === 'regeln' && <Rules />}{tab === 'ai' && <AiAccess />}{tab === 'look' && <Look />}{tab === 'daten' && <Data />}
-        {tab === 'links' && <><InboxFolder /><ul className="links">{LINKS.map(([t, d]) => <li key={t}><Unplug size={18} /><div><b>{t}</b><small>{d}</small></div><Tag>noch nicht verbunden</Tag></li>)}</ul>
-          <p className="soft note">Buchhaltungspro hilft dir beim Sortieren und Vorbereiten. Die App ist nicht nach GoBD zertifiziert und ersetzt keine Steuerberatung.</p></>}
+        {tab === 'links' && <><InboxFolder /><ul className="links">{links(land).filter(([, , f]) => !f || kann(f)).map(([t, d]) => <li key={t}><Unplug size={18} /><div><b>{t}</b><small>{d}</small></div><Tag>noch nicht verbunden</Tag></li>)}</ul>
+          <p className="soft note">{land.texte.schutz}</p></>}
       </div>
     </Page>
   )

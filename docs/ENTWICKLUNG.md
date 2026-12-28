@@ -8,11 +8,11 @@ Buchhaltungspro läuft auf Mac (Apple Silicon, ab macOS 12) und Windows (64 Bit,
 
 | Ordner | Inhalt |
 |---|---|
-| `core/` | Rechenkern ohne Oberfläche: Konten, Steuern, Buchungen, Abgleich, Auswertungen, DATEV, PDF, Demo-Firma. Einziger Zugang: `App::call(methode, json)` |
+| `core/` | Rechenkern ohne Oberfläche: Konten, Steuern, Buchungen, Abgleich, Auswertungen, DATEV, PDF, QR-Rechnung, Demo-Firmen. Einziger Zugang: `App::call(methode, json)` |
 | `recognition/` | Texterkennung und Seitenbilder mit Bordmitteln: PDFKit und Vision auf dem Mac, Windows.Data.Pdf und Windows.Media.Ocr unter Windows (`win.rs`). PDF-Text liest dort `pdftext.rs` |
 | `src/` | Tauri-Hülle: Fenster, Dateidialoge, Prüfbilder, Links nach außen (`links.rs`), Updates (`update.rs`), Start für die eigene AI-App (`mcp.rs`), Leitung, Schlüsselspeicher und Anmeldung für AI-Anbieter (`netz.rs`, `tresor.rs`, `anmeldung.rs`) |
 | `ui/` | Oberfläche in React und TypeScript. Nur `ui/src/host.ts` kennt die Hülle |
-| `hilfe/` | `hilfe.json` mit allen Hilfetexten und häufigen Fragen |
+| `hilfe/` | `hilfe.json` mit allen Hilfetexten und häufigen Fragen, `at.json` und `ch.json` mit dem, was dort anders ist |
 | `pruefung/` | Skripte, die die laufende App bedienen |
 | `site/` | Webseite und Empfang der Rückmeldungen, unabhängig von der App |
 | `herausgeben/` | Mac-App signieren und bei Apple prüfen lassen, Dateien für die Update-Suche erzeugen |
@@ -21,6 +21,64 @@ Buchhaltungspro läuft auf Mac (Apple Silicon, ab macOS 12) und Windows (64 Bit,
 ## Erster Start
 
 Ohne Firma zeigt die App den geführten Einstieg (`ui/src/views/Start.tsx`): eine Frage je Bildschirm, danach der erste Beleg. Derselbe Ablauf legt jede weitere Firma an. Die ersten Schritte in Übersicht und Seitenleiste stehen in `useSteps` (`ui/src/views/Home.tsx`). Die Demo-Firma entsteht nur auf Wunsch, Prüfungen bekommen sie automatisch, außer mit `--fresh`.
+
+## Länder
+
+Jede Firma hat ein Buchhaltungsland (`companies.land`: DE, AT oder CH). Es ist unabhängig von `country`, das ist nur die Anschrift. Alles, was vom Land abhängt, steht in `core/src/land/`:
+
+| Datei | Inhalt |
+|---|---|
+| `mod.rs` | Aufbau der Angaben (`Regeln`), Zahlenformat, Suche nach Schlüsseln und Sätzen, Sperren |
+| `de.rs`, `at.rs`, `ch.rs` | Konten, Steuerschlüssel mit Gültigkeit, Grenzen, Fristen, Begriffe, Texte und Funktionen eines Landes |
+| `kalender.rs` | Feiertage und verschobene Fristen |
+| `rechnung.rs` | Pflichtangaben, Hinweistexte und Steuerfälle auf Rechnungen |
+| `uid.rs` | UID-Formate und Prüfziffern |
+
+Der übrige Kern fragt `land.regeln()`, die Oberfläche bekommt dieselben Angaben über `Land::json` und führt keine eigene Liste (`Land` in `ui/src/app.tsx`, Beträge in `ui/src/fmt.ts`). Sätze stehen in Zehnteln eines Prozents (`Satz`), gerechnet wird nur mit ganzen Zahlen.
+
+Welche Funktionen es im Land gibt, steht in `funktionen`. `Land::braucht` sperrt im Kern, die Oberfläche blendet nach derselben Liste aus.
+
+| Land | Geht | Geht nicht |
+|---|---|---|
+| Deutschland | alles außer QR-Rechnung, Buchungsliste und Saldosteuersätzen | Übertragung an ELSTER, Bilanz |
+| Österreich | Rechnungen, GiroCode, SEPA-Datei, UVA, ZM, Einnahmen-Ausgaben-Rechnung, Buchungsliste | DATEV, XRechnung, ebInterface, RKSV, FinanzOnline, Bilanz |
+| Schweiz | Rechnungen mit QR-Zahlteil, pain.001 im Inland, MWST effektiv und Saldo, Buchungsliste | DATEV, XRechnung, eCH-0217, Fremdwährung, eBill, Bilanz und Anhang |
+
+Die vollständige Liste der Lücken steht in der [Anleitung](ANLEITUNG.md#dein-land), in `land-luecken` in `hilfe/at.json` und `hilfe/ch.json` und in `site/faq.html`. Wer eine Lücke schließt, ändert alle drei. Für die Hilfe hält `core/tests/hilfe.rs` die Liste fest.
+
+Neue Firmen bekommen das Land aus der Region des Betriebssystems (`src/region.rs`), nicht aus der Sprache. Prüfungen setzen sie mit `--region AT`, ohne Angabe gilt Deutschland. Wechseln lässt sich das Land nur ohne Buchungen, Belege, Rechnungen, Bankumsätze und übernommene Daten (`land_sperre` in `core/src/workspace.rs`). Ein gebuchter Anfangsbestand sperrt ebenfalls, auf 0 gesetzt gibt er den Wechsel wieder frei.
+
+Wann eine Steuer zählt, entscheidet `bezahlt` in `auswertung_at.rs` und `auswertung_ch.rs`. Bei Versteuerung nach Zahlung zählt in beiden Ländern auch die Vorsteuer mit der Zahlung (AT: § 12 Abs. 1 UStG, CH: Art. 40 Abs. 2 MWSTG). Die österreichische Ausnahme ab über 2.000.000 € Vorjahresumsatz rechnet die App nicht. Schweizer Einfuhrsteuer zählt immer mit dem Datum des Zollbelegs, Bezugsteuer einer Firma ohne Steuerpflicht immer mit der Zahlung (Art. 48 MWSTG).
+
+### Einen neuen Steuersatz eintragen
+
+Beispiel: Der Schweizer Normalsatz steigt am 1. Januar 2028 von 8,1 auf 8,5 %. Alles in `core/src/land/ch.rs`:
+
+1. Beim alten Schlüssel das Ende eintragen, bei `CUST81` und den Vorsteuerschlüsseln: `.gilt(NEU, "2027-12-31")`. Den Satz selbst nie ändern, sonst rechnen alte Buchungen anders.
+2. Darunter einen neuen Schlüssel mit eigener Kennung anlegen, zum Beispiel `ust("CUST85", …, 85, …).gilt("2028-01-01", "")`. Der Satz steht in Zehnteln eines Prozents. Ein leeres Ende heißt: gilt weiter.
+3. Den Satz in `saetze` aufnehmen, damit die Texterkennung ihn auf Belegen sucht. Gehören Umsatz- und Vorsteuerschlüssel zusammen, kommt das Paar in `paare`.
+4. Das Feld des Steuerformulars am Schlüssel eintragen und die Auswertung prüfen (`auswertung_ch.rs`, `auswertung_at.rs` oder `reports.rs`).
+5. Einen Test mit einem Beleg am letzten alten und am ersten neuen Tag schreiben, mit Rechenweg im Kommentar (`core/tests/laender.rs`).
+
+Maßgeblich ist das Leistungsdatum, ohne Angabe das Belegdatum. Konten verweisen auf ihren üblichen Schlüssel. Ist er am Tag der Buchung abgelaufen, sucht der Kern den gültigen mit derselben Art und denselben Feldern (`am_tag`). Datenbank und Oberfläche bleiben unverändert.
+
+### Ein Land ergänzen
+
+1. In `core/src/land/mod.rs` `Land` und `ALLE` erweitern und eine Datei wie `at.rs` anlegen. Sie füllt `Regeln` vollständig, fehlende Felder meldet der Compiler. Jede Zahl braucht eine amtliche Quelle, daneben als Kommentar.
+2. In `core/src/db.rs` das Land und seinen Kontenrahmen in der Prüfregel der Tabelle `companies` zulassen. Das ist eine neue Schemafassung mit Umbau der Tabelle, vorher legt die App eine Kopie an.
+3. Feiertage in `kalender.rs`, das Format der Steuernummer in `uid.rs`, Pflichtangaben in `rechnung.rs`.
+4. Eine Auswertung für die Umsatzsteuer und das Ergebnis schreiben und in `berichte` eintragen.
+5. In `funktionen` nur aufnehmen, was wirklich geht. Alles andere sperrt und verbirgt die App.
+6. Demo-Firma in `demo_dach.rs`, Hilfe in `hilfe/<land>.json`, eingebunden in `ui/src/help.tsx`. Die Region verarbeitet `Land::von`.
+7. `core/tests/laender.rs` und `core/tests/hilfe.rs` erweitern, dazu `pruefung/land.js` und `pruefung/demo-land.js`. Beide suchen in der laufenden App nach Wörtern, die im Land nichts zu suchen haben.
+
+## Rechnungen und Zahlungen in Österreich und der Schweiz
+
+- Vor dem Stellen prüft der Kern die Pflichtangaben des Landes und nennt, was fehlt (`core/src/land/rechnung.rs`, `core/src/invoices.rs`).
+- `core/src/qrrechnung.rs` baut den Inhalt des Schweizer QR-Codes und prüft IBAN, Referenz, Zeichen und Längen. `core/src/pdf.rs` zeichnet Zahlteil und Empfangsschein. Fehlt etwas, gibt es eine Absage und keinen halben Zahlteil. `core/tests/rechnungen.rs` vergleicht mit den Mustern von SIX, `recognition/tests/qrcode.rs` liest den Code aus dem gerenderten PDF zurück.
+- Eingehende QR-Rechnungen liest `rqrr`. Werte aus dem Code gehen den Werten aus der Texterkennung vor. Die Referenz steht in `documents.pay_ref`, die eines Bankumsatzes in `transactions.reference`.
+- `core/src/sepa.rs` schreibt für Deutschland und Österreich die SEPA-Datei und für die Schweiz pain.001 nach Swiss Payment Standards 2026, nur Zahlungen in Franken im Inland.
+- `core/src/buchungsliste.rs` ersetzt in Österreich und der Schweiz den DATEV-Export: 19 Spalten, als XLSX oder CSV mit Semikolon in UTF-8 mit BOM.
 
 ## Sicherung
 
@@ -79,6 +137,8 @@ Nicht gebaut: eine Claude-Anmeldung in der App, weil Anthropic sie fremden Apps 
 ## Hilfe
 
 `hilfe/hilfe.json` hat zwei Teile. `bildschirme` ist nach dem Namen der Ansicht aus `ui/src/main.tsx` geordnet: `titel`, `kurz`, `schritte` und `faq` mit den Kennungen passender Fragen. `faq` ist eine Liste mit `id`, `thema`, `frage`, `antwort` (Absätze) und `suche` (weitere Suchwörter). Alles ist reiner Text ohne Auszeichnung, auch die Webseite kann die Datei so lesen. `core/tests/hilfe.rs` meldet eine Ansicht ohne Hilfe und Verweise ins Leere.
+
+`hilfe/at.json` und `hilfe/ch.json` ersetzen für Firmen dort einzelne Bildschirme und Fragen und lassen andere weg, zum Beispiel alles zu ELSTER, DATEV und XRechnung. Zusammengeführt wird in `ui/src/help.tsx`. Wer in `hilfe.json` eine Frage ergänzt, die nur für Deutschland stimmt, trägt sie in beiden Dateien unter `ohne` ein. Der Test findet deutsche Begriffe, die durchrutschen.
 
 ## Noch nicht geprüft
 
@@ -159,6 +219,9 @@ pruefung/lauf.sh umstieg-mehrere target/pruefung/umstieg2 --fresh # Mehrere Date
 pruefung/lauf.sh hilfe target/pruefung/hilfe                  # Hilfe je Bildschirm, Suche, Hinweise „nicht amtlich geprüft“
 pruefung/lauf.sh update target/pruefung/update                # Link zu GitHub, ohne Schlüssel keine Suche, kein toter Knopf
 pruefung/lauf.sh unlesbar target/pruefung/unlesbar            # Texterkennung fällt aus, Beleg bleibt und wird später gelesen
+pruefung/lauf.sh land target/pruefung/land-at --fresh --region AT # Österreich, mit CH dasselbe für die Schweiz
+pruefung/lauf.sh demo-land target/pruefung/demo-at --fresh --region AT # Ein Monat mit der Demo-Firma, vom Beleg bis zur Steuer, ebenso mit CH
+pruefung/bilder-land.sh target/pruefung/bilder-land           # 48 Bilder beider Länder, hell und dunkel, groß und schmal
 pruefung/ai.sh target/pruefung/ai                             # AI-Zugriff mit nachgestellter AI-App, ruft danach ki.sh auf
 pruefung/ki.sh target/pruefung/ki                             # Alle vier AI-Anbieter, gespielt von einem lokalen Dienst
 pruefung/abo.sh target/pruefung/abo                           # ChatGPT-Abo, OpenRouter, Umstieg aus 0.3.0, Erweiterung für Claude
@@ -174,6 +237,10 @@ Skripte laufen nur in der Entwicklungsfassung. Prüfbilder ohne `--data-dir` nut
 
 - Der Aufbau der DATEV-Datei ist mit Beschreibung und Musterdatei von DATEV verglichen (developer.datev.de, 25.12.2026), nicht mit dem DATEV-Prüfprogramm geprüft und nicht in einer Kanzlei importiert (`core/src/datev.rs`).
 - Kontonummern und Kennzahlen der Voranmeldung vor echtem Einsatz abgleichen (`core/src/chart.rs`, `core/src/reports.rs`).
+- Österreich und die Schweiz sind mit von Hand gerechneten Beispielen geprüft (`core/tests/laender.rs`, der Rechenweg steht im Test). Kein Steuerberater, kein Treuhänder und keine Behörde hat die Werte abgenommen, kein Formular wurde in FinanzOnline oder im ePortal der ESTV eingetragen.
+- Eigene Nummern ohne Vorbild im Kontenrahmen gibt es nur in Österreich: 4005, 4013 und 4055 für Erlöse, 2801 und 2802 für ein zweites und drittes Bankkonto.
+- Das Schema für die Schweizer Zahlungsdatei (`pain.001.001.09.ch.03`) liegt nicht im Projekt. Die Datei ist deshalb nur gegen die Regeln in `core/tests/zahlungen.rs` geprüft, nicht gegen das Schema und nicht bei einer Bank.
+- Eine QR-Rechnung aus der App ist mit dem Leser der App (`rqrr`) und mit Vision von Apple zurückgelesen, aber noch nicht in einem echten E-Banking bezahlt worden.
 - Weicht der Leistungsmonat vom Rechnungsmonat ab, warnt die App. In die DATEV-Datei schreibt sie das Leistungsdatum nicht.
 - Geschuldete Steuer nach § 13b UStG bucht die App auch für Kleinunternehmer. Auf Anlagekonten lehnt sie das ab. Der DATEV-Schlüssel 95 ist nur an einer Tabelle von 2023 geprüft. Die Erwerbsschwelle überwacht sie nicht.
 - Reihenfolge, Namen und Kontraste der Bedienelemente prüft `zugang`. Mit VoiceOver selbst ist die App nicht geprüft.

@@ -1,5 +1,5 @@
 //! Buchungsvorschläge mit Begründung: gelernte Regel, Stichwort auf dem Beleg, sonst Auffangkonto.
-use crate::{chart, db::{self, e, Company, Res}, extract::TaxPart, money::{self, Cents}, posting::Split, tax};
+use crate::{chart, db::{self, e, Company, Res}, extract::TaxPart, land::Land, money::{self, Cents, Satz}, posting::Split, tax};
 use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -29,10 +29,19 @@ pub struct Input<'a> {
     pub gross: Cents,
     pub taxes: &'a [TaxPart],
     pub reverse_charge: &'a str,
+    /// Leistungsdatum, sonst Belegdatum. Danach richtet sich, welcher Satz gilt.
+    pub tag: &'a str,
+    /// Land des Lieferanten. „?“ heißt: Der Beleg lässt es offen.
+    pub herkunft: &'a str,
+}
+
+/// Weist der Beleg die Steuer eines anderen Landes aus? Solche Steuer ist nie Vorsteuer.
+pub fn fremde_steuer(co: &Company, herkunft: &str, satz: bool) -> bool {
+    satz && !herkunft.is_empty() && herkunft != co.land.id()
 }
 
 /// Konto-Schlüssel und Wörter, die darauf hindeuten. Reihenfolge entscheidet bei Gleichstand.
-const WORDS: &[(&str, &[&str])] = &[
+const WORDS: &[crate::land::Woerter] = &[
     ("bewirtung", &["bewirtung", "gasthaus", "restaurant", "gaststätte", "ristorante", "café", "speisen", "trinkgeld", "tisch"]),
     ("reise_fahrt", &["fahrkarte", "bahnfahrt", "zugfahrt", "bahnticket", "flugticket", "taxi", "reisedatum", "hinfahrt", "rückfahrt", "nahverkehr"]),
     ("reise_hotel", &["hotel", "übernachtung", "pension", "zimmer"]),
@@ -59,7 +68,7 @@ const WORDS: &[(&str, &[&str])] = &[
 ];
 const DEVICE_WORDS: &[&str] = &["notebook", "laptop", "monitor", "computer", "drucker", "tablet", "kamera", "smartphone", "schreibtisch", "bürostuhl"];
 
-const BANK_WORDS: &[(&str, &str, &[&str])] = &[
+const BANK_WORDS: &[crate::land::Bankwoerter] = &[
     ("ustva", "Umsatzsteuerzahlung an das Finanzamt", &["umsatzsteuer", "ust-va", "ust-voranmeldung", "umsatzst"]),
     ("privatsteuern", "Einkommensteuer ist Privatsache", &["einkommensteuer", "eink.st"]),
     ("gewerbesteuer", "Gewerbesteuer an die Gemeinde", &["gewerbesteuer"]),
@@ -89,12 +98,18 @@ fn info(c: &Connection, company: i64, no: &str) -> Res<Option<AccountInfo>> {
         |r| Ok(AccountInfo { no: r.get(0)?, auto: r.get(1)?, key: r.get(2)? })).optional().map_err(e)
 }
 
-/// Automatikkonten bringen ihren Steuerschlüssel mit.
-pub fn fix_tax(c: &Connection, company: i64, account: &str, code: &str) -> Res<String> {
-    Ok(match info(c, company, account)? {
+/// Automatikkonten bringen ihren Steuerschlüssel mit. In der Schweiz folgt die Art der Vorsteuer dem Konto.
+pub fn fix_tax(c: &Connection, co: &Company, account: &str, code: &str) -> Res<String> {
+    Ok(match info(c, co.id, account)? {
         Some(a) if !a.auto.is_empty() => a.auto,
+        _ if co.land.schluessel(code).is_ok() => co.land.passend(code, account).to_string(),
         _ => code.to_string(),
     })
+}
+
+/// Jeder Schlüssel muss zum Land gehören und am Tag der Leistung hinterlegt sein.
+pub fn pruefe_datum(co: &Company, splits: &[Split], tag: &str) -> Res<()> {
+    splits.iter().try_for_each(|s| co.land.pruefe_datum(&s.tax, tag))
 }
 
 /// Prüft, ob Konto und Schlüssel zusammen eine Buchung ergeben, die auch der DATEV-Import so versteht.
@@ -102,10 +117,10 @@ pub fn check(c: &Connection, co: &Company, splits: &[Split]) -> Res<()> {
     for s in splits {
         let Some(t) = tax::get(&s.tax).filter(|t| t.kind == tax::Kind::Owed) else { continue };
         if db::text(c, "SELECT kind FROM accounts WHERE company_id=? AND no=?", params![co.id, s.account])? == "aktiv" {
-            return Err("Bei Anlagen gehört die geschuldete Steuer ohne Abzug zu den Anschaffungskosten. Diesen Fall bucht die App nicht selbst, kläre ihn mit deiner Steuerberatung.".into());
+            return Err(format!("Bei Anlagen gehört die geschuldete Steuer ohne Abzug zu den Anschaffungskosten. Diesen Fall bucht die App nicht selbst, kläre ihn mit {}.", co.regeln().worte.mit_berater));
         }
         let own = chart::by_auto(t.code).map(|a| co.acc(a.key)).unwrap_or_default();
-        if t.bu.is_empty() && s.account != own {
+        if co.land.kann("datev") && t.bu.is_empty() && s.account != own {
             return Err(format!("Ware aus der EU ohne Vorsteuerabzug buchst du auf {own}. Nur dieses Konto bringt die Steuer auch in der DATEV-Datei richtig mit."));
         }
     }
@@ -120,12 +135,18 @@ pub fn deny_deduction(c: &Connection, co: &Company, splits: &[Split]) -> Res<()>
     for s in splits {
         let Some(t) = tax::get(&s.tax) else { continue };
         if t.kind == tax::Kind::Both {
-            let better = chart::by_auto(tax::without_deduction(t.code)).map(|a| co.acc(a.key)).unwrap_or_default();
+            let without = tax::without_deduction(t.code);
+            let Some(better) = chart::by_auto(without).map(|a| co.acc(a.key)) else {
+                return Err(format!("{} Die Steuer schuldest du trotzdem: Wähle den Schlüssel „{}“.", co.status_text(), tax::get(without).map_or("", |t| t.label)));
+            };
             return Err(format!("{} Die Steuer schuldest du trotzdem: Buche statt auf {} auf {better} {}.", co.status_text(), s.account, db::account_name(c, co.id, &better)?));
         }
-        if t.kind == tax::Kind::Input || (t.kind == tax::Kind::Output && co.small_business) {
+        if matches!(t.kind, tax::Kind::Input | tax::Kind::Zoll) || (t.kind == tax::Kind::Output && co.no_output()) {
+            let instead = co.adapt(t.code, "");
             return Err(if co.small_business {
                 format!("Als Kleinunternehmer buchst du ohne Vorsteuer und Umsatzsteuer. Wähle „Keine Steuer“ und statt {} ein Konto ohne festen Steuersatz.", s.account)
+            } else if instead != "OHNE" {
+                format!("Mit Saldosteuersatz steht die MWST nicht in der Buchung. Wähle den Schlüssel „{}“.", tax::get(instead).map_or("", |t| t.label))
             } else {
                 format!("{} Wähle „Keine Steuer“ und statt {} ein Konto ohne festen Steuersatz.", co.status_text(), s.account)
             });
@@ -140,7 +161,16 @@ pub fn realign(c: &Connection, co: &Company) -> Res<()> {
         let mut tpl: Vec<Template> = serde_json::from_value(r["template"].clone()).unwrap_or_default();
         for t in &mut tpl {
             let no = co.no_deduction();
-            t.tax = if no { tax::without_deduction(&t.tax) } else { tax::with_deduction(&t.tax) }.to_string();
+            let code = if !co.vat_mode.is_empty() { co.adapt(&t.tax, &db::today()) } else if no { tax::without_deduction(&t.tax) } else { tax::with_deduction(&t.tax) };
+            t.tax = code.to_string();
+            // Einnahmen nach Saldosteuersatz oder ohne Steuerpflicht tragen ihren Satz nicht mehr. Dann gilt wieder der übliche des Kontos.
+            let ohne_satz = code.starts_with("CSALDO") || code == "OHNE" && co.regeln().status.iter().any(|s| s.0 == "saldo");
+            if co.vat_mode.is_empty() && ohne_satz {
+                let usual = db::text(c, "SELECT usual FROM accounts WHERE company_id=? AND no=?", params![co.id, t.account])?;
+                if tax::get(&usual).is_some_and(|u| u.kind == tax::Kind::Output) {
+                    t.tax = usual;
+                }
+            }
             if let Some(a) = info(c, co.id, &t.account)?.filter(|a| !a.key.is_empty()) {
                 let key = if no { chart::without_deduction(&a.key) } else { chart::with_deduction(&a.key) };
                 if key != a.key {
@@ -154,27 +184,38 @@ pub fn realign(c: &Connection, co: &Company) -> Res<()> {
 }
 
 /// Konto wechseln, wenn es für den Steuersatz ein eigenes Automatikkonto gibt.
-fn variant(co: &Company, key: &str, rate: i64) -> String {
+fn variant(co: &Company, key: &str, rate: Satz, tag: &str) -> String {
     // Ohne Vorsteuerabzug und Umsatzsteuer passen nur Konten ohne festen Steuersatz
     if co.no_deduction() && chart::without_deduction(key) != key {
         return co.acc(chart::without_deduction(key));
     }
-    let sale = matches!(key, "erloese" | "erloese7" | "erloese19" | "erloese_klein");
+    let fixed = key.strip_prefix("erloese").is_some_and(|r| !r.is_empty() && r.bytes().all(|b| b.is_ascii_digit()));
+    let sale = fixed || matches!(key, "erloese" | "erloese_klein");
     if sale && co.small_business {
         return co.acc("erloese_klein");
     }
-    if sale && co.exempt() && rate == 0 {
+    if sale && co.exempt() && rate == Satz::NULL {
         return co.acc("erloese_frei");
     }
-    let k = match (key, rate) {
-        ("wareneingang" | "wareneingang7" | "wareneingang19", 19) if !co.no_deduction() => "wareneingang19",
-        ("wareneingang" | "wareneingang7" | "wareneingang19", 7) if !co.no_deduction() => "wareneingang7",
-        ("erloese19" | "erloese7" | "erloese_klein" | "erloese_frei", 19) => "erloese19",
-        ("erloese19" | "erloese7" | "erloese_klein" | "erloese_frei", 7) => "erloese7",
-        ("erloese_klein", _) => "erloese",
+    if fixed || matches!(key, "erloese_klein" | "erloese_frei") {
+        if let Some(a) = chart::by_auto(co.land.umsatzsteuer(rate, tag)).filter(|_| rate != Satz::NULL) {
+            return co.acc(a.key);
+        }
+        if key == "erloese_klein" || fixed && !neutral(co) {
+            return co.acc(if neutral(co) { "erloese" } else { "sonst_ertrag" });
+        }
+    }
+    let k = match (key, rate.in_zehnteln()) {
+        ("wareneingang" | "wareneingang7" | "wareneingang19", 190) if !co.no_deduction() => "wareneingang19",
+        ("wareneingang" | "wareneingang7" | "wareneingang19", 70) if !co.no_deduction() => "wareneingang7",
         _ => key,
     };
     co.acc(k)
+}
+
+/// Hat der Kontenrahmen ein Erlöskonto ohne festen Steuersatz?
+fn neutral(co: &Company) -> bool {
+    co.regeln().konten.iter().any(|a| a.key == "erloese")
 }
 
 fn find_word<'a>(text: &str, words: &[&'a str]) -> Option<(&'a str, usize)> {
@@ -207,23 +248,36 @@ pub fn suggest(c: &Connection, co: &Company, i: &Input) -> Res<Suggestion> {
         return Ok(out);
     }
     let incoming = i.direction == "eingang";
-    let parts: Vec<TaxPart> = if i.taxes.iter().map(|t| t.gross).sum::<i64>() == i.gross && !i.taxes.is_empty() {
+    let (land, regeln, tag) = (co.land, co.regeln(), i.tag);
+    let fremd = incoming && fremde_steuer(co, i.herkunft, i.taxes.iter().any(|t| t.rate != Satz::NULL));
+    let parts: Vec<TaxPart> = if fremd {
+        vec![TaxPart { rate: Satz::NULL, gross: i.gross, tax: 0 }]
+    } else if i.taxes.iter().map(|t| t.gross).sum::<i64>() == i.gross && !i.taxes.is_empty() {
         i.taxes.to_vec()
     } else {
-        vec![TaxPart { rate: i.taxes.first().map(|t| t.rate).unwrap_or(0), gross: i.gross, tax: 0 }]
+        vec![TaxPart { rate: i.taxes.first().map(|t| t.rate).unwrap_or_default(), gross: i.gross, tax: 0 }]
     };
-    let code_for = |rate: i64| -> String {
+    let code_for = |rate: Satz| -> String {
         let code = match (incoming, i.reverse_charge) {
-            (true, "eu") => "RCEU19",
-            (true, "drittland") => "RCDL19",
-            (true, _) => tax::input_code(rate),
-            (false, _) if co.exempt() && rate == 0 => "FREI",
-            (false, _) => tax::output_code(rate),
+            (true, "eu" | "drittland") => land.auslandsleistung(i.reverse_charge, tag),
+            (true, _) => land.vorsteuer(rate, tag),
+            (false, _) if co.exempt() && rate == Satz::NULL => regeln.befreit,
+            (false, _) => land.umsatzsteuer(rate, tag),
         };
-        co.adapt(code).into()
+        co.adapt(code, tag).into()
     };
-    // Kleinunternehmer und befreite Berufe schulden die Steuer nach § 13b, ohne sie abzuziehen
-    let owed = incoming && co.no_deduction() && !i.reverse_charge.is_empty();
+    // Kleinunternehmer und befreite Berufe schulden die Steuer auf Auslandsleistungen, ohne sie abzuziehen
+    let owed_code = tax::get(&code_for(Satz::NULL)).filter(|t| incoming && !i.reverse_charge.is_empty() && t.kind == tax::Kind::Owed);
+    let owed = owed_code.is_some();
+    // Fremde Steuer darf auch ein Konto mit festem Schlüssel nicht zur Vorsteuer machen
+    let without_code = |account: String, key: &str| -> Res<String> {
+        Ok(match info(c, co.id, &account)? {
+            Some(a) if fremd && !a.auto.is_empty() => co.acc(if key.starts_with("leistung") { "fremdleistung" } else { "wareneingang" }),
+            _ => account,
+        })
+    };
+    let excluded = |account: &str| -> Res<bool> { Ok(info(c, co.id, account)?.is_some_and(|a| regeln.ohne_vorsteuer.0.contains(&a.key.as_str()))) };
+    let mut car = false;
 
     // 1. Gelernte Regel
     if let Some(id) = i.contact_id {
@@ -231,7 +285,7 @@ pub fn suggest(c: &Connection, co: &Company, i: &Input) -> Res<Suggestion> {
         if let Some(r) = db::row(c, "SELECT template_json, hits, corrected_from, updated FROM rules WHERE company_id=? AND kind='beleg' AND pattern=? AND active=1", params![co.id, pattern])? {
             let tpl: Vec<Template> = serde_json::from_value(r["template"].clone()).unwrap_or_default();
             if !tpl.is_empty() {
-                let rate_of = |t: &Template| tax::get(&t.tax).map(|x| if matches!(x.kind, tax::Kind::Both | tax::Kind::Owed) { 0 } else { x.rate }).unwrap_or(0);
+                let rate_of = |t: &Template| tax::get(&t.tax).map(|x| if matches!(x.kind, tax::Kind::Both | tax::Kind::Owed) { Satz::NULL } else { x.rate }).unwrap_or_default();
                 for p in &parts {
                     let same: Vec<&Template> = tpl.iter().filter(|t| rate_of(t) == p.rate).collect();
                     let exact = !same.is_empty();
@@ -245,12 +299,20 @@ pub fn suggest(c: &Connection, co: &Company, i: &Input) -> Res<Suggestion> {
                     for (n, t) in use_tpl.iter().enumerate() {
                         let g = if n + 1 == use_tpl.len() { rest } else { money::share(p.gross, t.share, total) };
                         rest -= g;
-                        let known = co.adapt(&t.tax);
+                        let known = co.adapt(land.am_tag(&t.tax, tag), tag);
                         // Eine früher ohne Steuer gebuchte Auslandsleistung bekommt jetzt ihren Schlüssel
                         let missing = owed && tax::get(known).is_none_or(|x| x.kind != tax::Kind::Owed);
-                        let code = if exact && !missing { known.to_string() } else { code_for(p.rate) };
-                        let account = info(c, co.id, &t.account)?.map(|a| if a.key.is_empty() { a.no } else { variant(co, &a.key, p.rate) }).unwrap_or(t.account.clone());
-                        let code = fix_tax(c, co.id, &account, &code)?;
+                        let mut code = if exact && !missing { known.to_string() } else { code_for(p.rate) };
+                        if fremd || !exact && i.reverse_charge.is_empty() && excluded(&t.account)? {
+                            car |= !fremd && code != "OHNE";
+                            code = "OHNE".into();
+                        }
+                        let account = match info(c, co.id, &t.account)? {
+                            Some(a) if a.key.is_empty() => a.no,
+                            Some(a) => without_code(variant(co, &a.key, p.rate, tag), &a.key)?,
+                            None => t.account.clone(),
+                        };
+                        let code = fix_tax(c, co, &account, &code)?;
                         out.positions.push(Split { account, tax: code, gross: g, text: String::new() });
                     }
                 }
@@ -273,50 +335,69 @@ pub fn suggest(c: &Connection, co: &Company, i: &Input) -> Res<Suggestion> {
     // 2. Stichwort auf dem Beleg
     if out.positions.is_empty() && incoming {
         let hay = format!("{}\n{}", i.partner.to_lowercase(), i.text.to_lowercase());
-        let net = parts.iter().map(|p| p.gross - money::tax_from_gross(p.gross, p.rate)).sum::<i64>();
+        let g = &regeln.grenzen;
+        // Ohne Vorsteuerabzug zählt die Steuer zu den Kosten und damit auch zur Grenze, soweit das Land es so regelt
+        let as_net = g.gwg_netto || !co.no_deduction();
+        let net = parts.iter().map(|p| if as_net { p.gross - money::tax_from_gross(p.gross, p.rate) } else { p.gross }).sum::<i64>();
         let mut key = "";
         let mut why = String::new();
+        let mut unsure = false;
         if let Some((w, _)) = find_word(&hay, DEVICE_WORDS) {
             let w = capitalize(w);
-            (key, why) = if net > 80_000 {
-                ("bueroeinrichtung", format!("„{w}“ über 800 € netto gehört ins Anlagevermögen und wird abgeschrieben."))
-            } else if net > 25_000 {
-                ("gwg_sofort", format!("„{w}“ bis 800 € netto lässt sich als geringwertiges Wirtschaftsgut sofort abschreiben."))
-            } else {
-                ("werkzeug", format!("„{w}“ bis 250 € netto läuft als Kleingerät."))
+            let base = if as_net { "netto" } else { "brutto" };
+            (key, why) = match (g.gwg.or(co.gwg_limit), g.kleingeraet) {
+                (Some(limit), _) if net > limit => ("bueroeinrichtung", format!("„{w}“ über {} {base} gehört ins Anlagevermögen und wird abgeschrieben.", land.rund(limit))),
+                (_, Some(small)) if net <= small => ("werkzeug", format!("„{w}“ bis {} {base} läuft als Kleingerät.", land.rund(small))),
+                (Some(limit), _) if g.gwg.is_some() => ("gwg_sofort", format!("„{w}“ bis {} {base} lässt sich als {} sofort abschreiben.", land.rund(limit), regeln.worte.anlage_klein)),
+                (Some(limit), _) => ("gwg_sofort", format!("„{w}“ liegt unter deiner eigenen Grenze von {} und zählt gleich als Aufwand.", land.rund(limit))),
+                (None, _) => {
+                    unsure = true;
+                    ("bueroeinrichtung", format!("Für „{w}“ gibt es {} keine gesetzliche Grenze, bis zu der ein Gerät sofort als Aufwand zählt. Entscheide selbst, ob du es abschreibst, oder trage in den Einstellungen eine eigene Grenze ein.", regeln.ort))
+                }
             };
         }
         let mut best = 0;
-        for (k, words) in WORDS {
+        for (k, words) in regeln.woerter.iter().chain(WORDS) {
             if let Some((w, n)) = find_word(&hay, words) {
                 // Treffer im Namen des Lieferanten zählen doppelt.
                 let score = n + usize::from(find_word(&i.partner.to_lowercase(), words).is_some()) * 2;
                 if score > best && (key.is_empty() || score > 2) {
                     best = score;
                     key = k;
+                    unsure = false;
                     why = format!("Auf dem Beleg steht „{}“.", capitalize(w));
                 }
             }
         }
         if !key.is_empty() {
             out.source = "stichwort".into();
-            out.confidence = if best >= 2 { 84 } else { 76 };
-            if key == "bewirtung" {
+            out.confidence = if unsure { 40 } else if best >= 2 { 84 } else { 76 };
+            if key == "bewirtung" && g.bewirtung < 100 {
+                let (yes, no) = (g.bewirtung, 100 - g.bewirtung);
                 for p in &parts {
-                    let nabz = money::share(p.gross, 30, 100);
+                    let nabz = money::share(p.gross, no, 100);
+                    // Zwei gerundete Hälften können einen Cent mehr Steuer ergeben als der Beleg ausweist. Dann rückt ein Cent auf die andere Seite.
+                    let steuer = |g: Cents| money::tax_from_gross(g, p.rate);
+                    let nabz = if co.land == Land::De { nabz } else { [nabz, nabz - 1, nabz + 1].into_iter().find(|n| steuer(*n) + steuer(p.gross - n) == steuer(p.gross)).unwrap_or(nabz) };
                     let code = code_for(p.rate);
-                    out.positions.push(Split { account: co.acc("bewirtung"), tax: code.clone(), gross: p.gross - nabz, text: "70 % abziehbar".into() });
-                    out.positions.push(Split { account: co.acc("bewirtung_nabz"), tax: code, gross: nabz, text: "30 % nicht abziehbar".into() });
+                    out.positions.push(Split { account: co.acc("bewirtung"), tax: code.clone(), gross: p.gross - nabz, text: format!("{yes} % abziehbar") });
+                    out.positions.push(Split { account: co.acc("bewirtung_nabz"), tax: code, gross: nabz, text: format!("{no} % nicht abziehbar") });
                 }
-                why.push_str(" Bewirtung ist zu 70 % abziehbar, die Vorsteuer voll. Anlass und Teilnehmer bitte in der Notiz festhalten.");
+                why.push_str(&if fremd { format!(" Bewirtung ist zu {yes} % abziehbar.") } else { format!(" Bewirtung ist zu {yes} % abziehbar, die Vorsteuer voll.") });
+                why.push_str(" Anlass und Teilnehmer bitte in der Notiz festhalten.");
             } else {
                 for p in &parts {
                     let account = match i.reverse_charge {
-                        "" => variant(co, key, p.rate),
-                        "eu" => variant(co, "leistung_eu", p.rate),
-                        _ => variant(co, "leistung_dl", p.rate),
+                        "" => without_code(variant(co, key, p.rate, tag), key)?,
+                        "eu" => variant(co, "leistung_eu", p.rate, tag),
+                        _ => variant(co, "leistung_dl", p.rate, tag),
                     };
-                    out.positions.push(Split { tax: fix_tax(c, co.id, &account, &code_for(p.rate))?, account, gross: p.gross, text: String::new() });
+                    let mut code = code_for(p.rate);
+                    if i.reverse_charge.is_empty() && code != "OHNE" && excluded(&account)? {
+                        car = true;
+                        code = "OHNE".into();
+                    }
+                    out.positions.push(Split { tax: fix_tax(c, co, &account, &code)?, account, gross: p.gross, text: String::new() });
                 }
             }
             out.positions.retain(|p| p.gross != 0);
@@ -331,14 +412,21 @@ pub fn suggest(c: &Connection, co: &Company, i: &Input) -> Res<Suggestion> {
         out.source = "standard".into();
         for p in &parts {
             let key = if !incoming {
-                if p.rate == 7 { "erloese7" } else if p.rate == 19 { "erloese19" } else { "erloese" }
+                match chart::by_auto(land.umsatzsteuer(p.rate, tag)) {
+                    Some(a) if p.rate != Satz::NULL => a.key,
+                    _ if neutral(co) || co.no_deduction() => "erloese",
+                    _ => "sonst_ertrag",
+                }
             } else if i.reverse_charge == "eu" { "leistung_eu" }
             else if i.reverse_charge == "drittland" { "leistung_dl" }
             else { "sonstige" };
-            let account = variant(co, key, p.rate);
-            out.positions.push(Split { tax: fix_tax(c, co.id, &account, &code_for(p.rate))?, account, gross: p.gross, text: String::new() });
+            let account = variant(co, key, p.rate, tag);
+            out.positions.push(Split { tax: fix_tax(c, co, &account, &code_for(p.rate))?, account, gross: p.gross, text: String::new() });
         }
-        if incoming && i.reverse_charge.is_empty() {
+        if !incoming && !neutral(co) && !co.no_deduction() && parts.iter().any(|p| p.rate == Satz::NULL) {
+            out.confidence = 35;
+            out.reasons.push("Auf der Rechnung steht keine Steuer. Wähle das Erlöskonto, das zum Grund passt, zum Beispiel Ausfuhr oder Leistungen an Unternehmen in der EU.".into());
+        } else if incoming && i.reverse_charge.is_empty() {
             out.confidence = 35;
             out.reasons.push("Weder eine frühere Buchung noch ein Stichwort passt. Bitte wähle das Konto, ich merke es mir für diesen Lieferanten.".into());
         } else {
@@ -349,27 +437,54 @@ pub fn suggest(c: &Connection, co: &Company, i: &Input) -> Res<Suggestion> {
     }
 
     // Begründung der Steuer
-    let reason = if owed {
-        format!("Der Beleg weist auf die Steuerschuld des Empfängers hin (§ 13b UStG). Du schuldest dem Finanzamt 19 % Steuer{}. Abziehen kannst du sie nicht, deshalb zählt sie zu den Kosten.", if co.small_business { ", auch als Kleinunternehmer" } else { ", auch mit steuerfreiem Beruf" })
-    } else if co.exempt() && (incoming || parts.iter().all(|p| p.rate == 0)) {
+    let w = &regeln.worte;
+    let reason = if fremd {
+        out.confidence = out.confidence.min(70);
+        fremder_hinweis(co, i.herkunft)
+    } else if let Some(t) = owed_code {
+        format!("Der Beleg weist auf die Steuerschuld des Empfängers hin ({}). Du schuldest {} {} % Steuer{}. Abziehen kannst du sie nicht, deshalb zählt sie zu den Kosten.", w.empfaengersteuer, w.dem_amt, t.rate,
+            match co.status() { "klein" => ", auch als Kleinunternehmer", "befreit" => ", auch mit steuerfreiem Beruf", _ => "" })
+    } else if co.status() == "keine" {
+        if incoming && !i.reverse_charge.is_empty() {
+            format!("Deine Firma ist nicht steuerpflichtig. Ab {} Bezügen aus dem Ausland im Jahr schuldest du trotzdem Bezugsteuer. Die MWST-Auswertung zählt mit.", land.rund(crate::land::BEZUG_GRENZE))
+        } else {
+            "Deine Firma ist nicht steuerpflichtig, deshalb ohne MWST.".to_string()
+        }
+    } else if co.status() == "saldo" {
+        if incoming { "Mit Saldosteuersatz ziehst du keine Vorsteuer ab. Der ganze Betrag zählt als Aufwand." } else { "Mit Saldosteuersatz buchst du den Umsatz samt MWST. Die Steuer rechnet die MWST-Abrechnung aus." }.to_string()
+    } else if let Some(p) = parts.iter().find(|p| !land.kennt_satz(p.rate, tag) && regeln.saetze.contains(&p.rate.in_zehnteln())) {
+        out.confidence = out.confidence.min(60);
+        format!("{} % ist für den {} nicht hinterlegt. Prüfe Leistungsdatum und Steuersatz. Bis dahin bucht die App ohne Steuer.", p.rate, db::de(tag))
+    } else if car {
+        regeln.ohne_vorsteuer.1.to_string()
+    } else if co.exempt() && (incoming || parts.iter().all(|p| p.rate == Satz::NULL)) {
         if incoming { "Deine Firma ist als steuerbefreit eingetragen, deshalb ohne Vorsteuer." } else { "Deine Firma ist als steuerbefreit eingetragen, deshalb steuerfreie Einnahme." }.to_string()
     } else if co.small_business {
         "Du bist als Kleinunternehmer eingetragen, deshalb ohne Vorsteuer und Umsatzsteuer.".to_string()
     } else if !i.reverse_charge.is_empty() && incoming {
-        "Der Beleg weist auf die Steuerschuld des Empfängers hin (§ 13b UStG): Steuer und Vorsteuer gleichen sich aus.".into()
+        format!("Der Beleg weist auf die Steuerschuld des Empfängers hin ({}): Steuer und Vorsteuer gleichen sich aus.", w.empfaengersteuer)
     } else {
-        let mut rates: Vec<i64> = parts.iter().map(|p| p.rate).filter(|r| *r > 0).collect();
+        let mut rates: Vec<Satz> = parts.iter().map(|p| p.rate).filter(|r| *r > Satz::NULL).collect();
         rates.dedup();
         let list = rates.iter().map(|r| format!("{r} %")).collect::<Vec<_>>().join(" und ");
         match (rates.is_empty(), incoming) {
             (true, true) => "Kein Steuerausweis auf dem Beleg, deshalb kein Vorsteuerabzug.".into(),
             (true, false) => "Kein Steuerausweis auf dem Beleg.".into(),
-            (false, true) => format!("{list} Umsatzsteuer sind ausgewiesen und als Vorsteuer abziehbar."),
-            (false, false) => format!("{list} Umsatzsteuer sind ausgewiesen."),
+            (false, true) => format!("{list} {} sind ausgewiesen und als Vorsteuer abziehbar.", w.steuer),
+            (false, false) => format!("{list} {} sind ausgewiesen.", w.steuer),
         }
     };
     out.reasons.push(reason);
     Ok(out)
+}
+
+/// Warum ausgewiesene Steuer eines anderen Landes keine Vorsteuer ist
+pub fn fremder_hinweis(co: &Company, herkunft: &str) -> String {
+    if herkunft == "?" {
+        return "Der Beleg weist Steuer aus, aber nicht eindeutig, aus welchem Land. Wähle das Land des Lieferanten. Bis dahin zählt sie nicht als Vorsteuer.".into();
+    }
+    format!("Der Beleg weist Steuer {} aus. Sie ist für deine Firma {} keine Vorsteuer, deshalb zählt der ganze Betrag als Aufwand. Für solche Steuer gibt es ein Erstattungsverfahren. Ob es für dich in Frage kommt, klärst du mit {}.",
+        crate::land::aus_land(herkunft), co.regeln().ort, co.regeln().worte.mit_berater)
 }
 
 /// Merkt sich die bestätigte Kontierung. Liefert true, wenn sich dadurch etwas geändert hat.
@@ -418,8 +533,12 @@ pub fn learn_bank(c: &Connection, co: &Company, name: &str, purpose: &str, amoun
     learn(c, co, "bank", &bank_pattern(name, purpose, amount), label, &tpl, positions, suggested)
 }
 
+fn land_code(co: &Company, code: &str, tag: &str) -> String {
+    co.land.am_tag(code, tag).to_string()
+}
+
 /// Vorschlag für eine Zahlung, zu der kein Beleg gehört.
-pub fn suggest_bank(c: &Connection, co: &Company, name: &str, iban: &str, purpose: &str, amount: Cents) -> Res<Option<Suggestion>> {
+pub fn suggest_bank(c: &Connection, co: &Company, name: &str, iban: &str, purpose: &str, amount: Cents, tag: &str) -> Res<Option<Suggestion>> {
     let gross = amount.abs();
     let pattern = bank_pattern(name, purpose, amount);
     if let Some(r) = db::row(c, "SELECT template_json, hits, corrected_from FROM rules WHERE company_id=? AND kind='bank' AND pattern=? AND active=1", params![co.id, pattern])? {
@@ -429,17 +548,23 @@ pub fn suggest_bank(c: &Connection, co: &Company, name: &str, iban: &str, purpos
         for (n, t) in tpl.iter().enumerate() {
             let g = if n + 1 == tpl.len() { rest } else { money::share(gross, t.share, 1000) };
             rest -= g;
-            positions.push(Split { account: t.account.clone(), tax: t.tax.clone(), gross: g, text: String::new() });
+            positions.push(Split { account: t.account.clone(), tax: land_code(co, &t.tax, tag), gross: g, text: String::new() });
         }
         if let Some(p) = positions.first() {
             let hits = r["hits"].as_i64().unwrap_or(1);
-            let reason = format!("Zahlungen dieser Art hast du {} auf {} {} gebucht.", times(hits), p.account, db::account_name(c, co.id, &p.account)?);
-            return Ok(Some(Suggestion { positions, confidence: (88 + hits.min(5) * 2) as u8, source: "gelernt".into(), reasons: vec![reason] }));
+            let mut reasons = vec![format!("Zahlungen dieser Art hast du {} auf {} {} gebucht.", times(hits), p.account, db::account_name(c, co.id, &p.account)?)];
+            let mut confidence = (88 + hits.min(5) * 2) as u8;
+            // Nach einem Satzwechsel gilt der gelernte Schlüssel nicht mehr
+            if positions.iter().zip(&tpl).any(|(p, t)| p.tax == "OHNE" && t.tax != "OHNE") {
+                confidence = 50;
+                reasons.push("Der frühere Steuersatz ist an diesem Tag nicht hinterlegt. Wähle den passenden Schlüssel.".into());
+            }
+            return Ok(Some(Suggestion { positions, confidence, source: "gelernt".into(), reasons }));
         }
     }
     let one = |key: &str, confidence: u8, reason: String| -> Res<Option<Suggestion>> {
         let account = co.acc(key);
-        let reason = format!("{reason} Deshalb {account} {}.", chart::by_key(key).name);
+        let reason = format!("{reason} Deshalb {account} {}.", db::account_name(c, co.id, &account)?);
         Ok(Some(Suggestion { positions: vec![Split { account, tax: "OHNE".into(), gross, text: String::new() }], confidence, source: "stichwort".into(), reasons: vec![reason] }))
     };
     let clean = iban.replace(' ', "");
@@ -447,7 +572,7 @@ pub fn suggest_bank(c: &Connection, co: &Company, name: &str, iban: &str, purpos
         return one("transit", 92, "Die Gegenseite ist dein eigenes Konto.".into());
     }
     let hay = format!("{} {}", name.to_lowercase(), purpose.to_lowercase());
-    for (key, label, words) in BANK_WORDS {
+    for (key, label, words) in co.regeln().bankwoerter.iter().chain(BANK_WORDS) {
         if (*key == "privatentnahme" || *key == "gehaelter") && amount > 0 || *key == "privateinlage" && amount < 0 {
             continue;
         }

@@ -1,5 +1,5 @@
 //! Aus einer Buchung mit Gegenkonto und Aufteilung werden ausgeglichene Soll/Haben-Zeilen.
-use crate::{chart, money::{self, Cents}, tax};
+use crate::{chart, land::Land, money::{self, Cents}, tax};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -58,6 +58,7 @@ pub fn build(chart: &str, p: &Posting) -> Result<Vec<Line>, String> {
     }
     let total: Cents = p.splits.iter().map(|s| s.gross).sum();
     let side = p.counter_side.other();
+    let land = Land::vom_rahmen(chart);
     let mut out = vec![line(&p.counter, p.counter_side, total, "OHNE", "counter", 0, "")];
     for (i, s) in p.splits.iter().enumerate() {
         let n = i as i64 + 1;
@@ -70,8 +71,16 @@ pub fn build(chart: &str, p: &Posting) -> Result<Vec<Line>, String> {
         if s.account == p.counter {
             return Err(format!("Konto und Gegenkonto sind gleich ({}).", s.account));
         }
-        let code = tax::get(&s.tax).ok_or_else(|| format!("Unbekannter Steuerschlüssel „{}“.", s.tax))?;
+        // Der Kontenrahmen bestimmt das Land. Schlüssel anderer Länder kommen hier nicht durch, egal woher die Buchung stammt.
+        let code = land.schluessel(&s.tax)?;
         match code.kind {
+            tax::Kind::Zoll => {
+                let own = chart::no(chart, code.in_key);
+                if s.account != own {
+                    return Err(format!("Bei „{}“ ist der ganze Betrag Vorsteuer. Buche ihn auf das Konto {own}.", code.label));
+                }
+                out.push(line(own, side, s.gross, code.code, "tax_in", n, &s.text));
+            }
             tax::Kind::None | tax::Kind::Exempt => {
                 out.push(line(&s.account, side, s.gross, code.code, "base", n, &s.text));
             }
@@ -109,7 +118,7 @@ pub fn build(chart: &str, p: &Posting) -> Result<Vec<Line>, String> {
 pub fn check(lines: &[Line]) -> Result<(), String> {
     let (d, c) = lines.iter().fold((0, 0), |(d, c), l| (d + l.debit, c + l.credit));
     if d != c {
-        return Err(format!("Soll ({}) und Haben ({}) sind nicht gleich.", money::fmt(d), money::fmt(c)));
+        return Err("Soll und Haben sind nicht gleich.".into());
     }
     if lines.iter().any(|l| l.debit < 0 || l.credit < 0) {
         return Err("Negative Beträge sind in Buchungszeilen nicht erlaubt.".into());

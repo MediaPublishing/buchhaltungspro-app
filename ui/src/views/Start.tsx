@@ -1,21 +1,27 @@
 import { ArrowLeft, ArrowRight, Check, CheckCheck, FileText, FlaskConical, RotateCcw, Sparkles, Upload, X } from 'lucide-react'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { errText, EXEMPT, radioKeys, radioTab } from '../app'
+import { banking, errText, formHinweis, kannLand, radioKeys, radioTab, type Land } from '../app'
 import { call, DEVICE, type Json } from '../host'
 import { Button, DateInput, Field, IconButton, Logo, MoneyInput, Select, TextInput } from '../ui'
 import { RestoreDialog } from './Vault'
 
 type Step = 'hallo' | 'firma' | 'steuer' | 'finanzamt' | 'kanzlei' | 'bank' | 'fertig'
-const FORMS: [string, string][] = [['Einzelunternehmen', 'Selbstständig'], ['Freiberuflich', 'Freiberuflich'], ['GbR', 'GbR'], ['GmbH', 'GmbH'], ['UG (haftungsbeschränkt)', 'UG']]
+const TAKT: Record<string, string> = { monat: 'Jeden Monat', quartal: 'Jedes Quartal', halbjahr: 'Jedes Halbjahr' }
+/** Antworten, die vom Land abhängen, mit seinen Vorgaben */
+const vorgaben = (l: Land) => ({ land: l.id, legal_form: l.formen[0][0], vat: '', vat_exempt: '', vat_method: l.vorgabe_methode, vat_period: l.vorgabe_periode, advisor: null, chart: l.rahmen[0][0], saldo: '' })
+/** „6,2; 3,0“ als Liste. Das Komma gehört zur Zahl, getrennt wird mit Strichpunkt oder Leerzeichen. */
+export const saldoListe = (s: string) => s.replace(/%/g, ' ').split(/[;\s]+/).filter(Boolean)
 
 /**
  * Geführter Einstieg: eine Frage je Bildschirm, in Alltagssprache.
  * Läuft beim allerersten Start ohne Firma und später für jede weitere.
  * Darf deshalb nichts aus dem App-Kontext benutzen.
  */
-export function Start({ first, onDone, onClose }: { first?: boolean; onDone: (company: number, files: File[], demo: boolean) => Promise<void> | void; onClose?: () => void }) {
+export function Start({ first, laender, vorgabe, onDone, onClose }: { first?: boolean; laender: Land[]; /** Region des Betriebssystems */ vorgabe: string; onDone: (company: number, files: File[], demo: boolean) => Promise<void> | void; onClose?: () => void }) {
   const [step, setStep] = useState<Step>(first ? 'hallo' : 'firma')
-  const [f, setF] = useState<Json>({ name: '', legal_form: 'Einzelunternehmen', vat: '', vat_exempt: '', vat_method: 'soll', vat_period: 'quartal', advisor: null, chart: 'SKR03', bank: 'Geschäftskonto', iban: '', opening: 0, opening_date: `${new Date().getFullYear()}-01-01` })
+  const heim = laender.find((l) => l.id === vorgabe) ?? laender[0]
+  const [f, setF] = useState<Json>({ name: '', ...vorgaben(heim), bank: 'Geschäftskonto', iban: '', opening: 0, opening_date: `${new Date().getFullYear()}-01-01` })
+  const land = laender.find((l) => l.id === f.land) ?? heim, t = land.texte
   const [unsure, setUnsure] = useState(false)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState('')
@@ -26,13 +32,16 @@ export function Start({ first, onDone, onClose }: { first?: boolean; onDone: (co
   const set = (x: Json) => { setError(''); setF((o: Json) => ({ ...o, ...x })) }
   const text = (k: string, label: string, p: Json = {}, hint?: string) => <Field label={label} hint={hint}>{(i) => <TextInput id={i} live value={f[k]} onCommit={(v) => set({ [k]: v })} {...p} />}</Field>
 
-  const path: Step[] = ['firma', 'steuer', ...(f.vat === 'klein' || f.vat === 'befreit' ? [] : ['finanzamt' as Step]), 'kanzlei', 'bank']
+  const meldet = !f.vat || f.vat === 'regel' || f.vat === 'saldo'
+  const path: Step[] = ['firma', 'steuer', ...(meldet ? ['finanzamt' as Step] : []), ...(land.rahmen.length > 1 ? ['kanzlei' as Step] : []), 'bank']
   const at = path.indexOf(step)
   const show = (s: Step) => { setError(''); setUnsure(false); setStep(s) }
   const back = () => { if (at > 0) show(path[at - 1]); else if (first && at === 0) show('hallo'); else if (step !== 'fertig') onClose?.() }
 
   useEffect(() => {
-    const el = form.current?.querySelector<HTMLElement>('input:not([type=file]):not([type=checkbox]), [aria-checked=true]') ?? form.current?.querySelector<HTMLElement>('.choice, .primary')
+    const suche = (s: string) => form.current?.querySelector<HTMLElement>(s)
+    // Auf der ersten Seite zählt der Hauptknopf, nicht die Auswahl des Landes darunter
+    const el = step === 'hallo' ? suche('.primary') : suche('input:not([type=file]):not([type=checkbox]), [aria-checked=true]') ?? suche('.choice, .primary')
     el?.focus()
   }, [step])
 
@@ -45,11 +54,12 @@ export function Start({ first, onDone, onClose }: { first?: boolean; onDone: (co
   }
   const create = (withBank: boolean) => work('Ich lege deine Firma an', async () => {
     const { name, legal_form, vat_method, vat_period, chart, iban } = f
-    const r = await call('company.create', { name, legal_form, vat_method, vat_period, chart, small_business: f.vat === 'klein', vat_exempt: f.vat === 'befreit' ? f.vat_exempt : '', ...(withBank ? { iban, bank: { name: f.bank, iban, opening: f.opening, opening_date: f.opening_date } } : {}) })
+    const status = { small_business: f.vat === 'klein', vat_exempt: f.vat === 'befreit' ? f.vat_exempt || 'andere' : '', ...(['saldo', 'keine'].includes(f.vat) ? { vat_mode: f.vat } : {}), ...(f.vat === 'saldo' ? { saldo: { saetze: saldoListe(f.saldo), konten: {} } } : {}) }
+    const r = await call('company.create', { land: f.land, name, legal_form, vat_method, vat_period, chart, ...status, ...(withBank ? { iban, bank: { name: f.bank, iban, opening: f.opening, opening_date: f.opening_date } } : {}) })
     id.current = r.id
     show('fertig')
   })
-  const demo = () => work('Ich lege eine Beispielfirma mit Belegen an. Beim ersten Mal kann das eine halbe Minute dauern.', async () => { const r = await call('company.create', { demo: true, chart: 'SKR03' }); await onDone(r.id, [], true) })
+  const demo = () => work('Ich lege eine Beispielfirma mit Belegen an. Beim ersten Mal kann das eine halbe Minute dauern.', async () => { const r = await call('company.create', { demo: true, land: land.id, chart: land.rahmen[0][0] }); await onDone(r.id, [], true) })
   const [recover, setRecover] = useState(false)
   const finish = (list: File[]) => work('Einen Moment', async () => { await onDone(id.current, list, false) })
 
@@ -60,7 +70,8 @@ export function Start({ first, onDone, onClose }: { first?: boolean; onDone: (co
     if (step === 'fertig') return finish([])
     if (step === 'firma' && !f.name.trim()) return setError('Wie heißt deine Firma? Dein eigener Name reicht auch.')
     if (step === 'steuer' && !f.vat) return setError('Bitte wähle eine Antwort.')
-    if (step === 'steuer' && f.vat === 'befreit' && !f.vat_exempt) return setError('Bitte wähle, was auf dich zutrifft.')
+    if (step === 'finanzamt' && f.vat === 'saldo' && !saldoListe(f.saldo).length) return setError('Bitte trage mindestens einen Saldosteuersatz ein.')
+    if (step === 'steuer' && f.vat === 'befreit' && !f.vat_exempt && land.befreiungen.length) return setError('Bitte wähle, was auf dich zutrifft.')
     if (step === 'kanzlei' && f.advisor === null) return setError('Bitte wähle eine Antwort.')
     if (step === 'bank') return create(true)
     show(path[at + 1])
@@ -84,14 +95,17 @@ export function Start({ first, onDone, onClose }: { first?: boolean; onDone: (co
   const chips = (labelledby: string, value: string, list: [string, string][], pick: (v: string) => void) => (
     <div className="chips" role="radiogroup" aria-labelledby={labelledby} onKeyDown={radioKeys}>{list.map(([v, l], i) => <button key={v} type="button" role="radio" aria-checked={value === v} tabIndex={radioTab(value === v, i, true)} className={value === v ? 'on' : ''} onClick={() => pick(v)}>{l}</button>)}</div>
   )
+  /** Ein anderes Land bringt seine eigenen Vorgaben mit. Die Rechtsform bleibt, wenn es sie dort auch gibt. */
+  const landWahl = (v: string) => { const l = laender.find((x) => x.id === v)!; if (l.id !== f.land) set({ ...vorgaben(l), ...(l.formen.some(([x]) => x === f.legal_form) ? { legal_form: f.legal_form } : {}) }) }
   const enter = (e: React.KeyboardEvent) => { if (e.key === 'Enter' && (e.target as HTMLElement).matches('[role=radio][aria-checked=true]')) { e.preventDefault(); submit() } }
   // Wer keine Umsatzsteuer ausweist, bekommt die Fragen zu ihrer Meldung nicht und behält deshalb die Grundeinstellung
-  const pickTax = (vat: string) => set({ vat, ...(vat === 'regel' ? {} : { vat_method: 'soll', vat_period: 'quartal' }) })
+  const pickTax = (vat: string) => set({ vat, ...(vat === 'regel' ? (f.vat_period === 'halbjahr' ? { vat_period: land.vorgabe_periode } : {}) : { vat_method: land.vorgabe_methode, vat_period: vat === 'saldo' ? 'halbjahr' : land.vorgabe_periode }) })
+  const hilfe = (list: string[]) => (unsure ? <div className="tip"><b>So findest du es heraus</b><ul>{list.map((x) => <li key={x}>{x}</li>)}</ul></div> : <button type="button" className="link" onClick={() => setUnsure(true)}>Weiß ich nicht</button>)
 
   const drag = (e: React.DragEvent) => { e.preventDefault(); e.stopPropagation(); setOver(e.type !== 'dragleave' && step === 'fertig') }
   const drop = (e: React.DragEvent) => { drag(e); setOver(false); const l = [...e.dataTransfer.files]; if (l.length && step === 'fertig') finish(l) }
 
-  const TITLES: Record<Step, string> = { hallo: 'Willkommen bei Buchhaltungspro', firma: 'Wie heißt deine Firma?', steuer: 'Schreibst du Umsatzsteuer auf deine Rechnungen?', finanzamt: 'Wie oft meldest du die Umsatzsteuer?', kanzlei: 'Arbeitest du mit einer Steuerberatung?', bank: 'Welches Bankkonto nutzt du für die Firma?', fertig: `„${f.name.trim()}“ ist startklar` }
+  const TITLES: Record<Step, string> = { hallo: 'Willkommen bei Buchhaltungspro', firma: 'Wie heißt deine Firma?', steuer: t.steuer_frage, finanzamt: t.melde_frage, kanzlei: 'Arbeitest du mit einer Steuerberatung?', bank: 'Welches Bankkonto nutzt du für die Firma?', fertig: `„${f.name.trim()}“ ist startklar` }
   const page = (lead: ReactNode, body: ReactNode) => <><h1 id="start-frage">{TITLES[step]}</h1>{lead && <p className="lead">{lead}</p>}{body}</>
   return (
     <div className="start" onDragEnter={drag} onDragOver={drag} onDragLeave={drag} onDrop={drop} onKeyDown={(e) => { if (e.key === 'Escape' && !busy) { e.stopPropagation(); back() } }}>
@@ -114,47 +128,50 @@ export function Start({ first, onDone, onClose }: { first?: boolean; onDone: (co
             <Button kind="primary" type="submit" className="after" icon={<ArrowRight size={16} />}>Meine Firma einrichten</Button>
             <Button icon={<FlaskConical size={16} />} onClick={demo}>Erst mit Beispielen ausprobieren</Button>
           </div>
+          <div className="demo-land"><span id="demo-land">Beispielfirma in</span>{chips('demo-land', f.land, laender.filter((l) => kannLand(l, 'beispiele')).map((l) => [l.id, l.name]), landWahl)}</div>
           <p className="soft">Alles bleibt auf diesem {DEVICE}. Du hast schon eine Sicherung? <button type="button" className="link" onClick={() => setRecover(true)}><RotateCcw size={12} />Sicherung zurückspielen</button></p>
         </>)}
 
         {step === 'firma' && page('So, wie der Name auf deinen Rechnungen stehen soll.', <>
           {text('name', 'Name der Firma', { placeholder: 'Zum Beispiel Studio Morgenlicht', className: 'large' })}
+          <h3 id="land">Sitz der Firma</h3>
+          {chips('land', f.land, laender.map((l) => [l.id, l.name]), landWahl)}
+          <p className="soft">{f.land === heim.id && land.id === vorgabe ? `Voreingestellt nach der Region deines ${DEVICE === 'Mac' ? 'Macs' : DEVICE + 's'}. ` : ''}Danach richten sich Währung ({land.waehrung}), Konten und Steuer. Ändern lässt sich das nur, solange die Firma leer ist.</p>
           <h3 id="rechtsform">Rechtsform</h3>
-          {chips('rechtsform', f.legal_form, FORMS, (v) => set({ legal_form: v }))}
-          {/^(GmbH|UG)/.test(f.legal_form) && <p className="tip">Eine {f.legal_form.startsWith('UG') ? 'UG' : 'GmbH'} braucht am Jahresende eine Bilanz. Die erstellt deine Kanzlei, Buchhaltungspro liefert ihr die Buchungen.</p>}
+          {chips('rechtsform', f.legal_form, land.formen, (v) => set({ legal_form: v }))}
+          {formHinweis(land, f.legal_form) && <p className="tip">{formHinweis(land, f.legal_form)}</p>}
+          {land.hinweis && <p className="tip">{land.hinweis}</p>}
         </>)}
 
         {step === 'steuer' && page('', <>
-          {choices('Umsatzsteuer', [
-            [f.vat === 'regel', 'Ja', 'Auf meinen Rechnungen stehen 19 % oder 7 % Umsatzsteuer.', () => pickTax('regel')],
-            [f.vat === 'klein', 'Nein, ich bin Kleinunternehmer', 'Mein Umsatz ist klein, deshalb berechne ich keine Umsatzsteuer (§ 19 UStG).', () => pickTax('klein')],
-            [f.vat === 'befreit', 'Nein, meine Leistung ist steuerfrei', 'Zum Beispiel Heilberuf, Unterricht oder Versicherungsvermittlung (§ 4 UStG).', () => pickTax('befreit')],
-          ])}
-          {f.vat === 'befreit' && <Field label="Was trifft auf dich zu?" hint="Der Grund steht später auf deinen Rechnungen. Berechnest du für einen Teil deiner Arbeit Umsatzsteuer, wähle oben „Ja“.">{(i) => <Select id={i} value={f.vat_exempt} onChange={(v) => set({ vat_exempt: v })} options={[...(f.vat_exempt ? [] : [['', 'bitte wählen'] as [string, string]]), ...EXEMPT]} />}</Field>}
-          {unsure ? <div className="tip"><b>So findest du es heraus</b><ul><li>Steht auf deiner letzten Rechnung ein Steuerbetrag? Dann „Ja“.</li><li>Noch keine Rechnung geschrieben? Du hast die Antwort bei der Anmeldung im Fragebogen zur steuerlichen Erfassung angekreuzt.</li><li>Du behandelst Kranke, unterrichtest oder vermittelst Versicherungen? Dann ist deine Leistung oft steuerfrei, egal wie hoch dein Umsatz ist.</li><li>Sonst hilft ein kurzer Anruf beim Finanzamt oder bei deiner Steuerberatung.</li></ul></div>
-            : <button type="button" className="link" onClick={() => setUnsure(true)}>Weiß ich nicht</button>}
+          {choices(land.worte.steuer, land.status.map((s) => [f.vat === s.id, s.label, s.text, () => pickTax(s.id)]))}
+          {f.vat === 'befreit' && !land.befreiungen.length && text('vat_exempt', `${t.ziffer} (freiwillig)`, { placeholder: 'Zum Beispiel 19' }, `${t.ziffer_hilfe} Du kannst sie später in den Einstellungen nachtragen.`)}
+          {f.vat === 'befreit' && land.befreiungen.length > 0 && <Field label="Was trifft auf dich zu?" hint="Der Grund steht später auf deinen Rechnungen. Berechnest du für einen Teil deiner Arbeit Umsatzsteuer, wähle oben „Ja“.">{(i) => <Select id={i} value={f.vat_exempt} onChange={(v) => set({ vat_exempt: v })} options={[...(f.vat_exempt ? [] : [['', 'bitte wählen'] as [string, string]]), ...land.befreiungen]} />}</Field>}
+          {hilfe(t.steuer_hilfe)}
         </>)}
 
-        {step === 'finanzamt' && page('Das steht im Schreiben vom Finanzamt. Du kannst es später ändern.', <>
-          {choices('Voranmeldung', [[f.vat_period === 'monat', 'Jeden Monat', '', () => set({ vat_period: 'monat' })], [f.vat_period === 'quartal', 'Jedes Quartal', '', () => set({ vat_period: 'quartal' })]])}
-          <label className="check"><input type="checkbox" checked={f.vat_method === 'ist'} onChange={(e) => set({ vat_method: e.target.checked ? 'ist' : 'soll' })} /><span><b>Ich zahle die Steuer erst, wenn meine Kunden bezahlt haben</b><small>Das heißt Ist-Versteuerung. Nur ankreuzen, wenn das Finanzamt sie dir genehmigt hat.</small></span></label>
-          {unsure ? <div className="tip"><b>So findest du es heraus</b><ul><li>Das Quartal ist der Regelfall. Jeden Monat meldest du, wenn das Finanzamt es dir geschrieben hat oder deine Steuerbeträge höher sind.</li><li>Vom Finanzamt ganz befreit? Lass „Jedes Quartal“ stehen, die Vorschau brauchst du dann nicht abzugeben.</li><li>Das Häkchen lässt du weg, wenn dir „Ist-Versteuerung“ oder „vereinnahmte Entgelte“ nichts sagt.</li></ul></div> : <button type="button" className="link" onClick={() => setUnsure(true)}>Weiß ich nicht</button>}
+        {step === 'finanzamt' && page(t.melde_text, <>
+          {f.vat === 'saldo' ? text('saldo', 'Bewilligter Saldosteuersatz in Prozent', { placeholder: 'Zum Beispiel 6,2' }, 'Mehrere Sätze trennst du mit einem Strichpunkt. Welcher Satz zu welchem Erlöskonto gehört, stellst du danach in den Einstellungen ein. Abgerechnet wird halbjährlich.')
+            : choices(land.worte.meldung_kurz, land.perioden.filter(([p]) => p !== 'halbjahr').map(([p, l]) => [f.vat_period === p, TAKT[p], l.split(', ')[1] ? `Nur ${l.split(', ')[1]}` : '', () => set({ vat_period: p })]))}
+          {t.haken ? <label className="check"><input type="checkbox" checked={f.vat_method === 'ist'} onChange={(e) => set({ vat_method: e.target.checked ? 'ist' : 'soll' })} /><span><b>{t.haken[0]}</b><small>{t.haken[1]}</small></span></label>
+            : <><h3>Wann entsteht die Steuer?</h3>{choices('Besteuerung', land.methoden.map((m) => [f.vat_method === m.id, m.label, m.text, () => set({ vat_method: m.id })]))}</>}
+          {hilfe(t.melde_hilfe)}
         </>)}
 
         {step === 'kanzlei' && page('Dann richte ich die Konten so ein, dass sie zu ihr passen.', <>
           {choices('Steuerberatung', [
-            [f.advisor === false, 'Nein', 'Ich nehme den verbreiteten Kontenrahmen SKR03. Er bleibt für diese Firma fest.', () => set({ advisor: false, chart: 'SKR03' })],
+            [f.advisor === false, 'Nein', `Ich nehme den verbreiteten Kontenrahmen ${land.rahmen[0][1]}. Er bleibt für diese Firma fest.`, () => set({ advisor: false, chart: land.rahmen[0][0] })],
             [f.advisor === true, 'Ja', 'Dann brauche ich noch eine Angabe von ihr.', () => set({ advisor: true })],
           ])}
           {f.advisor && <><h3 id="rahmen">Welchen Kontenrahmen nutzt sie?</h3>
-            {chips('rahmen', f.chart, [['SKR03', 'SKR03'], ['SKR04', 'SKR04']], (v) => set({ chart: v }))}
+            {chips('rahmen', f.chart, land.rahmen, (v) => set({ chart: v }))}
             <p className="tip">Der Kontenrahmen ist das Nummernsystem der Konten. Er lässt sich für diese Firma später nicht wechseln. Frag deshalb kurz nach, wenn du unsicher bist.</p></>}
         </>)}
 
-        {step === 'bank' && page('Deine Umsätze liest du später als Datei aus dem Online-Banking ein. Ich suche dann zu jeder Zahlung den Beleg.', <>
+        {step === 'bank' && page(`Deine Umsätze liest du später als Datei aus dem ${banking(land)} ein. Ich suche dann zu jeder Zahlung den Beleg.`, <>
           <div className="grid2">
-            {text('bank', 'Name des Kontos')}{text('iban', 'IBAN (freiwillig)', { placeholder: 'DE00 0000 0000 0000 0000 00' })}
-            <Field label="Kontostand zu Beginn">{(i) => <MoneyInput id={i} value={f.opening} onCommit={(v) => set({ opening: v })} />}</Field>
+            {text('bank', 'Name des Kontos')}{text('iban', 'IBAN (freiwillig)', { placeholder: t.iban })}
+            <Field label="Kontostand zu Beginn">{(i) => <MoneyInput id={i} geld={land} value={f.opening} onCommit={(v) => set({ opening: v })} />}</Field>
             <Field label="Stand vom">{(i) => <DateInput id={i} value={f.opening_date} onCommit={(v) => set({ opening_date: v })} />}</Field>
           </div>
           <p className="tip">Nimm den Tag, ab dem du Umsätze einlesen willst, und den Kontostand davor, also vom Ende des Vortags. Du kannst beides später unter „Bank“ berichtigen.</p>

@@ -3,7 +3,7 @@ use crate::{
     db::{self, audit, de, exec, int, row, rows, Company, Res},
     extract::Recognizer,
     invoices::{self, Item},
-    money::{self, Cents},
+    money::Cents,
 };
 use rusqlite::{params, Connection};
 use serde_json::{json, Value};
@@ -42,6 +42,7 @@ pub fn list(c: &Connection, co: &Company) -> Res<Value> {
 }
 
 pub fn save(c: &Connection, co: &Company, p: &Value) -> Res<i64> {
+    co.land.braucht("rechnungen")?;
     let items: Vec<Item> = serde_json::from_value(p["items"].clone()).map_err(|_| "Bitte prüfe die Positionen.".to_string())?;
     if items.is_empty() || items.iter().any(|i| i.text.trim().is_empty() || i.qty == 0) {
         return Err("Jede Position braucht eine Beschreibung und eine Menge.".into());
@@ -85,7 +86,7 @@ pub fn save(c: &Connection, co: &Company, p: &Value) -> Res<i64> {
         "UPDATE recurring SET contact_id=?, label=?, tax_mode=?, intro=?, outro=?, items_json=?, gross=?, every=?, day=?, next_date=?, end_date=?, arrears=?, auto=?, last_error='' WHERE id=?",
         params![contact, label, mode, s(p, "intro"), s(p, "outro"), json!(items).to_string(), gross, every, day, next, end, p["arrears"] == true || p["arrears"] == 1, p["auto"] == true || p["auto"] == 1, id],
     )?;
-    audit(c, co.id, if p["id"].is_number() { "geändert" } else { "angelegt" }, "vorlage", id, &format!("Wiederkehrende Rechnung „{label}“ über {} € {}", money::fmt(gross), if p["id"].is_number() { "geändert" } else { "angelegt" }), Value::Null)?;
+    audit(c, co.id, if p["id"].is_number() { "geändert" } else { "angelegt" }, "vorlage", id, &format!("Wiederkehrende Rechnung „{label}“ über {} {}", co.geld(gross), if p["id"].is_number() { "geändert" } else { "angelegt" }), Value::Null)?;
     Ok(id)
 }
 

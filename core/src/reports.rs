@@ -48,22 +48,25 @@ pub struct Report {
     pub meta: Value,
 }
 
-fn t(s: impl Into<String>) -> Cell {
+pub(crate) fn t(s: impl Into<String>) -> Cell {
     Cell::T(s.into())
 }
-fn row(kind: &'static str, cells: Vec<Cell>) -> Row {
+pub(crate) fn row(kind: &'static str, cells: Vec<Cell>) -> Row {
     Row { kind, cells, account: String::new(), document: None }
 }
-fn cols(c: &[(&str, bool)]) -> Vec<Column> {
-    c.iter().map(|(l, n)| Column { label: l.to_string(), num: *n }).collect()
+/// Spalten mit Namen und Zahlenspalte. „{}“ im Namen steht für das Währungszeichen der Firma.
+pub(crate) fn cols(co: &Company, c: &[(&str, bool)]) -> Vec<Column> {
+    c.iter().map(|(l, n)| Column { label: l.replace("{}", co.regeln().zeichen), num: *n }).collect()
 }
-fn percent(part: Cents, total: Cents) -> Cell {
+fn percent(co: &Company, part: Cents, total: Cents) -> Cell {
     if total == 0 {
         return t("");
     }
     // Eine Nachkommastelle genügt
     let p = money::div_round(part as i128 * 1000, total as i128);
-    t(format!("{}{},{} %", if p < 0 { "-" } else { "" }, money::fmt(p.abs() / 10 * 100).trim_end_matches(",00"), p.abs() % 10))
+    let r = co.regeln();
+    let whole = money::schreiben(p.abs() / 10 * 100, r.tausend, r.komma);
+    t(format!("{}{}{}{} %", if p < 0 { "-" } else { "" }, &whole[..whole.len() - 3], r.komma, p.abs() % 10))
 }
 
 pub const DISCLAIMER: &str = "Vorschau aus den erfassten Buchungen. Sie ersetzt keine Steuerberatung und ist nicht amtlich.";
@@ -132,28 +135,32 @@ pub fn cash_lines(c: &Connection, co: &Company, from: &str, to: &str) -> Res<Vec
     Ok(out)
 }
 
-struct Acc {
-    name: String,
-    kind: String,
-    euer: String,
-    bwa: String,
+pub(crate) struct Acc {
+    pub name: String,
+    pub kind: String,
+    pub key: String,
+    pub euer: String,
+    pub bwa: String,
 }
 
-fn accounts(c: &Connection, co: &Company) -> Res<BTreeMap<String, Acc>> {
+pub(crate) fn accounts(c: &Connection, co: &Company) -> Res<BTreeMap<String, Acc>> {
     let s = |r: &Value, k: &str| r[k].as_str().unwrap_or("").to_string();
-    Ok(rows(c, "SELECT no, name, kind, euer, bwa FROM accounts WHERE company_id=?", params![co.id])?
+    Ok(rows(c, "SELECT no, name, kind, key, euer, bwa FROM accounts WHERE company_id=?", params![co.id])?
         .iter()
-        .map(|r| (s(r, "no"), Acc { name: s(r, "name"), kind: s(r, "kind"), euer: s(r, "euer"), bwa: s(r, "bwa") }))
+        .map(|r| (s(r, "no"), Acc { name: s(r, "name"), kind: s(r, "kind"), key: s(r, "key"), euer: s(r, "euer"), bwa: s(r, "bwa") }))
         .collect())
+}
+
+/// Steuersalden aus einem Jahreswechsel sind Vorträge, kein Geld, das in diesem Zeitraum geflossen ist
+pub(crate) fn carried(c: &Connection, co: &Company) -> Res<std::collections::HashSet<i64>> {
+    Ok(rows(c, "SELECT id FROM entries WHERE company_id=? AND kind='eroeffnung' AND (date LIKE '%-12-31' OR date LIKE '%-01-01')", params![co.id])?.iter().filter_map(|r| r["id"].as_i64()).collect())
 }
 
 pub fn euer(c: &Connection, co: &Company, from: &str, to: &str) -> Res<Report> {
     let acc = accounts(c, co)?;
     let mut groups: BTreeMap<&str, BTreeMap<String, Cents>> = BTreeMap::new();
     let mut owed = 0;
-    // Steuersalden aus einem Jahreswechsel sind Vorträge, kein Geld, das in diesem Zeitraum geflossen ist
-    let carried: std::collections::HashSet<i64> =
-        rows(c, "SELECT id FROM entries WHERE company_id=? AND kind='eroeffnung' AND (date LIKE '%-12-31' OR date LIKE '%-01-01')", params![co.id])?.iter().filter_map(|r| r["id"].as_i64()).collect();
+    let carried = carried(c, co)?;
     for f in cash_lines(c, co, from, to)? {
         // Geschuldete Steuer ohne Abzug fließt erst mit der Zahlung an das Finanzamt ab und zählt dort als Ausgabe
         if f.line.role == "tax_cost" {
@@ -202,7 +209,7 @@ pub fn euer(c: &Connection, co: &Company, from: &str, to: &str) -> Res<Report> {
     notes.push(DISCLAIMER.into());
     Ok(Report {
         id: "euer".into(), title: "Einnahmenüberschussrechnung".into(), subtitle: format!("{} bis {}", de(from), de(to)), from: from.into(), to: to.into(),
-        columns: cols(&[("Position", false), ("Betrag in €", true)]), rows: out, notes, meta: json!({ "income": sums[0], "expense": sums[1], "profit": profit }),
+        columns: cols(co, &[("Position", false), ("Betrag in {}", true)]), rows: out, notes, meta: json!({ "income": sums[0], "expense": sums[1], "profit": profit }),
     })
 }
 
@@ -233,7 +240,7 @@ pub fn bwa(c: &Connection, co: &Company, from: &str, to: &str) -> Res<Report> {
     let v = |i: usize, k: &str| g[i].get(k).copied().unwrap_or(0);
     let base = [v(0, "umsatz"), v(1, "umsatz")];
     let mut out = vec![];
-    let mut push = |kind, label: &str, a: Cents, b: Cents| out.push(row(kind, vec![t(label), Cell::M(a), percent(a, base[0]), Cell::M(b), percent(b, base[1])]));
+    let mut push = |kind, label: &str, a: Cents, b: Cents| out.push(row(kind, vec![t(label), Cell::M(a), percent(co, a, base[0]), Cell::M(b), percent(co, b, base[1])]));
     push("row", "Umsatzerlöse", base[0], base[1]);
     push("row", "Material und Fremdleistungen", -v(0, "material"), -v(1, "material"));
     let roh = [base[0] + v(0, "material"), base[1] + v(1, "material")];
@@ -262,8 +269,8 @@ pub fn bwa(c: &Connection, co: &Company, from: &str, to: &str) -> Res<Report> {
     })
 }
 
-fn saldo(v: Cents) -> Cell {
-    t(if v == 0 { "0,00".into() } else { format!("{} {}", money::fmt(v.abs()), if v > 0 { "S" } else { "H" }) })
+fn saldo(co: &Company, v: Cents) -> Cell {
+    t(if v == 0 { co.land.zahl(0) } else { format!("{} {}", co.land.zahl(v.abs()), if v > 0 { "S" } else { "H" }) })
 }
 
 pub fn susa(c: &Connection, co: &Company, from: &str, to: &str) -> Res<Report> {
@@ -289,7 +296,7 @@ pub fn susa(c: &Connection, co: &Company, from: &str, to: &str) -> Res<Report> {
         x[2] += f.line.credit;
         check = [check[0] + f.line.debit, check[1] + f.line.credit];
     }
-    let cells = |no: String, name: String, x: [Cents; 3]| vec![t(no), t(name), saldo(x[0]), Cell::M(x[1]), Cell::M(x[2]), saldo(x[0] + x[1] - x[2])];
+    let cells = |no: String, name: String, x: [Cents; 3]| vec![t(no), t(name), saldo(co, x[0]), Cell::M(x[1]), Cell::M(x[2]), saldo(co, x[0] + x[1] - x[2])];
     let personal = |no: &String| no.len() == 5;
     let mut out = vec![row("head", vec![t("Sachkonten"), t(""), t(""), t(""), t(""), t("")])];
     // Personenkonten laufen verdichtet auf den Sammelkonten mit
@@ -328,10 +335,10 @@ pub fn susa(c: &Connection, co: &Company, from: &str, to: &str) -> Res<Report> {
     }
     Ok(Report {
         id: "susa".into(), title: "Summen- und Saldenliste".into(), subtitle: format!("{} bis {} · {}", de(from), de(to), co.chart), from: from.into(), to: to.into(),
-        columns: cols(&[("Konto", false), ("Bezeichnung", false), ("Anfangswert", true), ("Soll", true), ("Haben", true), ("Saldo", true)]),
+        columns: cols(co, &[("Konto", false), ("Bezeichnung", false), ("Anfangswert", true), ("Soll", true), ("Haben", true), ("Saldo", true)]),
         rows: out,
         notes: vec![
-            if check[0] == check[1] { format!("Probe: Soll und Haben sind gleich ({} €).", money::fmt(check[0])) } else { "Achtung: Soll und Haben sind nicht gleich.".into() },
+            if check[0] == check[1] { format!("Probe: Soll und Haben sind gleich ({}).", co.geld(check[0])) } else { "Achtung: Soll und Haben sind nicht gleich.".into() },
             "Debitoren und Kreditoren sind in den Sachkonten verdichtet enthalten und darunter einzeln aufgeführt.".into(), DISCLAIMER.into(),
         ],
         meta: json!({ "balanced": check[0] == check[1] && tot[0] + tot[1] - tot[2] == 0, "debit": check[0], "credit": check[1] }),
@@ -355,31 +362,41 @@ pub struct Vat {
     pub input: BTreeMap<String, Cents>,
 }
 
-pub fn vat(c: &Connection, co: &Company, from: &str, to: &str) -> Res<Vat> {
-    let mut v = Vat::default();
-    let by_date = accrual_lines(c, co, from, to)?;
-    let mut add = |flows: &[Flow], pick: &dyn Fn(&tax::TaxCode) -> bool| {
+/// Buchungszeilen mit ihrem Steuerschlüssel. `paid` sagt, welche Schlüssel erst mit der Zahlung zählen, alle anderen zählen mit dem Belegdatum.
+pub(crate) fn tax_flows(c: &Connection, co: &Company, from: &str, to: &str, paid: &dyn Fn(&tax::TaxCode) -> bool) -> Res<Vec<(Flow, &'static tax::TaxCode)>> {
+    let mut out = vec![];
+    let mut add = |flows: Vec<Flow>, by_payment: bool| {
         for f in flows {
-            let Some(tc) = tax::get(&f.line.tax).filter(|t| pick(t)) else { continue };
-            let credit = f.line.credit - f.line.debit;
-            match (f.line.role.as_str(), tc.kind) {
-                ("base", Kind::Output | Kind::Exempt) => *v.base.entry(tc.kz_base.into()).or_default() += credit,
-                ("base", Kind::Both | Kind::Owed) => *v.base.entry(tc.kz_base.into()).or_default() -= credit,
-                ("tax_out", _) => *v.tax.entry(tc.kz_base.into()).or_default() += credit,
-                ("tax_in", _) => *v.input.entry(tc.kz_input.into()).or_default() -= credit,
-                _ => {}
+            if let Some(tc) = tax::get(&f.line.tax).filter(|t| t.kind != Kind::None && paid(t) == by_payment) {
+                out.push((f, tc));
             }
         }
     };
-    add(&by_date, &|t| matches!(t.kind, Kind::Input | Kind::Both | Kind::Owed));
-    let own = |t: &tax::TaxCode| matches!(t.kind, Kind::Output | Kind::Exempt);
+    add(accrual_lines(c, co, from, to)?, false);
+    if co.regeln().steuer.iter().any(paid) {
+        add(cash_lines(c, co, from, to)?, true);
+    }
+    Ok(out)
+}
+
+impl Vat {
+    pub(crate) fn add(&mut self, f: &Flow, tc: &tax::TaxCode) {
+        let credit = f.line.credit - f.line.debit;
+        match (f.line.role.as_str(), tc.kind) {
+            ("base", Kind::Output | Kind::Exempt) => *self.base.entry(tc.kz_base.into()).or_default() += credit,
+            ("base", Kind::Both | Kind::Owed) => *self.base.entry(tc.kz_base.into()).or_default() -= credit,
+            ("tax_out", _) => *self.tax.entry(tc.kz_base.into()).or_default() += credit,
+            ("tax_in", _) => *self.input.entry(tc.kz_input.into()).or_default() -= credit,
+            _ => {}
+        }
+    }
+}
+
+pub fn vat(c: &Connection, co: &Company, from: &str, to: &str) -> Res<Vat> {
+    let mut v = Vat::default();
     // Umsätze an Unternehmen in der EU meldest du mit der Leistung, auch bei Ist-Versteuerung (§ 18b UStG)
-    let eu = |t: &tax::TaxCode| matches!(t.code, "IGL" | "EUDL");
-    if co.vat_method == "ist" {
-        add(&cash_lines(c, co, from, to)?, &|t| own(t) && !eu(t));
-        add(&by_date, &eu);
-    } else {
-        add(&by_date, &own);
+    for (f, tc) in tax_flows(c, co, from, to, &|t| co.vat_method == "ist" && matches!(t.kind, Kind::Output | Kind::Exempt) && t.zm.is_empty())? {
+        v.add(&f, tc);
     }
     Ok(v)
 }
@@ -393,7 +410,7 @@ pub fn vat_due(v: &Vat) -> Cents {
 fn form_tax(v: &Vat) -> BTreeMap<String, Cents> {
     let mut out = BTreeMap::new();
     for (kz, base) in &v.base {
-        let rate = match kz.as_str() { "81" | "89" => 19, "86" | "93" => 7, _ => 0 };
+        let rate: i64 = match kz.as_str() { "81" | "89" => 19, "86" | "93" => 7, _ => 0 };
         let tax = if rate > 0 { money::tax_from_net(base / 100 * 100, rate) } else { v.tax.get(kz).copied().unwrap_or(0) };
         if tax != 0 {
             out.insert(kz.clone(), tax);
@@ -403,7 +420,7 @@ fn form_tax(v: &Vat) -> BTreeMap<String, Cents> {
 }
 
 /// Eigene Rechnungen, bei denen Rechnung und Leistung nicht im selben Zeitraum liegen.
-fn shifted_services(c: &Connection, co: &Company, from: &str, to: &str) -> Res<Vec<String>> {
+pub(crate) fn shifted_services(c: &Connection, co: &Company, from: &str, to: &str) -> Res<Vec<String>> {
     Ok(rows(
         c,
         "SELECT number, partner, doc_date, service_date FROM documents WHERE company_id=?1 AND direction='ausgang' AND status='gebucht' AND service_date<>''
@@ -492,9 +509,14 @@ pub fn ustva(c: &Connection, co: &Company, from: &str, to: &str) -> Res<Report> 
     notes.push(DISCLAIMER.into());
     Ok(Report {
         id: "ustva".into(), title: "Umsatzsteuer-Voranmeldung (Vorschau)".into(), subtitle: format!("{} bis {}", de(from), de(to)), from: from.into(), to: to.into(),
-        columns: cols(&[("Position", false), ("Kennzahl", false), ("Grundlage", true), ("Steuer in €", true), ("Gebucht in €", true)]), rows: out, notes,
+        columns: cols(co, &[("Position", false), ("Kennzahl", false), ("Grundlage", true), ("Steuer in {}", true), ("Gebucht in {}", true)]), rows: out, notes,
         meta: json!({ "due": due, "output": sum, "input": inp, "deadline": deadline, "needed": !co.no_deduction() || owes }),
     })
+}
+
+/// Offene Posten in der Form der übrigen Auswertungen. Es zählt das Ende des Zeitraums.
+pub fn op(c: &Connection, co: &Company, _from: &str, to: &str) -> Res<Report> {
+    open_items(c, co, to)
 }
 
 pub fn open_items(c: &Connection, co: &Company, date: &str) -> Res<Report> {
@@ -533,7 +555,7 @@ pub fn open_items(c: &Connection, co: &Company, date: &str) -> Res<Report> {
     }
     Ok(Report {
         id: "op".into(), title: "Offene Posten".into(), subtitle: format!("Stichtag {}", de(date)), from: date.into(), to: date.into(),
-        columns: cols(&[("Kontakt", false), ("Nummer", false), ("Belegdatum", false), ("Fällig", false), ("Status", false), ("Offen in €", true)]), rows: out,
+        columns: cols(co, &[("Kontakt", false), ("Nummer", false), ("Belegdatum", false), ("Fällig", false), ("Status", false), ("Offen in {}", true)]), rows: out,
         notes: vec!["Ohne Zahlungsziel auf dem Beleg gilt die Frist aus Kontakt oder Firmeneinstellungen.".into()], meta: totals,
     })
 }
@@ -547,7 +569,7 @@ pub fn ledger(c: &Connection, co: &Company, account: &str, from: &str, to: &str)
     let start = if kind == "ertrag" || kind == "aufwand" { format!("{}-01-01", &from[..4]) } else { "0000-01-01".into() };
     let opening = int(c, &format!("SELECT SUM(l.debit-l.credit) FROM lines l JOIN entries e ON e.id=l.entry_id WHERE e.company_id=?1 AND {of} AND e.date>=?3 AND e.date<?4"), params![co.id, account, start, from])?;
     let mut bal = opening;
-    let mut out = vec![row("sum", vec![t(de(from)), t(""), t("Anfangswert"), t(""), t(""), t(""), saldo(opening)])];
+    let mut out = vec![row("sum", vec![t(de(from)), t(""), t("Anfangswert"), t(""), t(""), t(""), saldo(co, opening)])];
     let mut sums = [0, 0];
     for r in rows(
         c,
@@ -562,12 +584,12 @@ pub fn ledger(c: &Connection, co: &Company, account: &str, from: &str, to: &str)
         sums = [sums[0] + d, sums[1] + h];
         let other = if r["role"] == "counter" { s("base") } else { s("counter") };
         let m = |v: Cents| if v == 0 { t("") } else { Cell::M(v) };
-        out.push(Row { document: r["document_id"].as_i64(), ..row("row", vec![t(de(&s("date"))), t(s("reference")), t(s("text")), t(other), m(d), m(h), saldo(bal)]) });
+        out.push(Row { document: r["document_id"].as_i64(), ..row("row", vec![t(de(&s("date"))), t(s("reference")), t(s("text")), t(other), m(d), m(h), saldo(co, bal)]) });
     }
-    out.push(row("total", vec![t(de(to)), t(""), t("Endsaldo"), t(""), Cell::M(sums[0]), Cell::M(sums[1]), saldo(bal)]));
+    out.push(row("total", vec![t(de(to)), t(""), t("Endsaldo"), t(""), Cell::M(sums[0]), Cell::M(sums[1]), saldo(co, bal)]));
     Ok(Report {
         id: "konto".into(), title: format!("Kontenblatt {account} {name}"), subtitle: format!("{} bis {}", de(from), de(to)), from: from.into(), to: to.into(),
-        columns: cols(&[("Datum", false), ("Belegnummer", false), ("Text", false), ("Gegenkonto", false), ("Soll", true), ("Haben", true), ("Saldo", true)]), rows: out, notes: vec![], meta: json!({ "balance": bal }),
+        columns: cols(co, &[("Datum", false), ("Belegnummer", false), ("Text", false), ("Gegenkonto", false), ("Soll", true), ("Haben", true), ("Saldo", true)]), rows: out, notes: vec![], meta: json!({ "balance": bal }),
     })
 }
 
@@ -590,20 +612,22 @@ pub fn journal(c: &Connection, co: &Company, from: &str, to: &str) -> Res<Report
     out.push(row("total", vec![t("Summe"), t(""), Cell::M(sums[0]), Cell::M(sums[1])]));
     Ok(Report {
         id: "journal".into(), title: "Buchungsjournal".into(), subtitle: format!("{} bis {}", de(from), de(to)), from: from.into(), to: to.into(),
-        columns: cols(&[("Konto", false), ("Bezeichnung", false), ("Soll", true), ("Haben", true)]), rows: out, notes: vec![], meta: Value::Null,
+        columns: cols(co, &[("Konto", false), ("Bezeichnung", false), ("Soll", true), ("Haben", true)]), rows: out, notes: vec![], meta: Value::Null,
     })
 }
 
-/// Zusammenfassende Meldung (§ 18a UStG): Lieferungen und Leistungen an Unternehmen in der EU je USt-IdNr.
-pub fn zm(c: &Connection, co: &Company, from: &str, to: &str) -> Res<Report> {
+/// Zeilen der Zusammenfassenden Meldung mit Summe, Kunden ohne gültige Nummer und Zahl der Zeilen
+pub(crate) fn zm_rows(c: &Connection, co: &Company, from: &str, to: &str) -> Res<(Vec<Row>, Vec<String>, usize)> {
+    let code = |zeile: &str| co.regeln().steuer.iter().find(|t| t.zm == zeile).map_or("", |t| t.code);
+    let codes = [(code("L"), "Innergemeinschaftliche Lieferungen", "L"), (code("S"), "Sonstige Leistungen", "S")];
     let list = rows(
         c,
         "SELECT l.tax, COALESCE(k.vat_id,'') vat_id, COALESCE(k.name, e.text) name, SUM(l.credit-l.debit) net FROM lines l JOIN entries e ON e.id=l.entry_id LEFT JOIN contacts k ON k.id=e.contact_id
-         WHERE e.company_id=? AND e.date BETWEEN ? AND ? AND l.role='base' AND l.tax IN ('IGL','EUDL') GROUP BY l.tax, REPLACE(UPPER(COALESCE(k.vat_id,'')),' ',''), CASE WHEN COALESCE(k.vat_id,'')='' THEN COALESCE(k.name, e.text) END ORDER BY l.tax DESC, name",
-        params![co.id, from, to],
+         WHERE e.company_id=? AND e.date BETWEEN ? AND ? AND l.role='base' AND l.tax IN (?,?) GROUP BY l.tax, REPLACE(UPPER(COALESCE(k.vat_id,'')),' ',''), CASE WHEN COALESCE(k.vat_id,'')='' THEN COALESCE(k.name, e.text) END ORDER BY l.tax DESC, name",
+        params![co.id, from, to, codes[0].0, codes[1].0],
     )?;
     let (mut out, mut sums, mut missing) = (vec![], [0, 0], vec![]);
-    for (i, (code, title, mark)) in [("IGL", "Innergemeinschaftliche Lieferungen", "L"), ("EUDL", "Sonstige Leistungen", "S")].iter().enumerate() {
+    for (i, (code, title, mark)) in codes.iter().enumerate() {
         for (j, r) in list.iter().filter(|r| r["tax"] == *code && r["net"].as_i64() != Some(0)).enumerate() {
             if j == 0 {
                 out.push(row("head", vec![t(*title), t(""), t(""), t(""), t("")]));
@@ -616,12 +640,19 @@ pub fn zm(c: &Connection, co: &Company, from: &str, to: &str) -> Res<Report> {
             }
             sums[i] += net;
             let (land, no) = if valid { (id[..2].to_string(), id[2..].to_string()) } else { (String::new(), "fehlt".into()) };
-            // Das Formular verlangt volle Euro
-            out.push(row("row", vec![t(s("name")), t(land), t(no), t(*mark), Cell::M(money::div_round(net as i128, 100) * 100)]));
+            // Das deutsche Formular verlangt volle Euro. Für Österreich ist keine Rundung belegt.
+            let shown = if co.land == crate::land::Land::De { money::div_round(net as i128, 100) * 100 } else { net };
+            out.push(row("row", vec![t(s("name")), t(land), t(no), t(*mark), Cell::M(shown)]));
         }
     }
     let count = out.iter().filter(|r| r.kind == "row").count();
     out.push(row("total", vec![t("Summe"), t(""), t(""), t(""), Cell::M(sums[0] + sums[1])]));
+    Ok((out, missing, count))
+}
+
+/// Zusammenfassende Meldung (§ 18a UStG): Lieferungen und Leistungen an Unternehmen in der EU je USt-IdNr.
+pub fn zm(c: &Connection, co: &Company, from: &str, to: &str) -> Res<Report> {
+    let (out, missing, count) = zm_rows(c, co, from, to)?;
     let deadline = db::add_days(to, 25);
     let mut notes = vec![
         "Nicht mit dem Bundeszentralamt für Steuern verbunden: Übertrage die Werte selbst über das BZSt-Onlineportal oder ELSTER.".to_string(),
@@ -636,7 +667,7 @@ pub fn zm(c: &Connection, co: &Company, from: &str, to: &str) -> Res<Report> {
     }
     Ok(Report {
         id: "zm".into(), title: "Zusammenfassende Meldung (Vorschau)".into(), subtitle: format!("{} bis {}", de(from), de(to)), from: from.into(), to: to.into(),
-        columns: cols(&[("Kunde", false), ("Land", false), ("USt-IdNr. ohne Land", false), ("Art", false), ("Summe in €", true)]), rows: out, notes,
+        columns: cols(co, &[("Kunde", false), ("Land", false), ("USt-IdNr. ohne Land", false), ("Art", false), ("Summe in {}", true)]), rows: out, notes,
         meta: json!({ "count": if co.small_business { 0 } else { count }, "deadline": deadline, "missing": missing.len() }),
     })
 }
@@ -653,14 +684,30 @@ pub fn cash_book(c: &Connection, co: &Company, from: &str, to: &str) -> Res<Repo
         out.push(Row { document: r["document_id"].as_i64(), ..row("row", vec![t(de(&s("date"))), t(no), t(s("text")), t(s("reference")), if a > 0 { Cell::M(a) } else { t("") }, if a < 0 { Cell::M(-a) } else { t("") }, Cell::M(n(&r["balance"]))]) });
     }
     out.push(row("total", vec![t(de(to)), t(""), t("Endbestand"), t(""), Cell::M(n(&v["in"])), Cell::M(-n(&v["out"])), Cell::M(n(&v["closing"]))]));
-    let mut notes = vec!["Halte Einnahmen und Ausgaben in bar täglich fest (§ 146 Abs. 1 AO). Endgültig werden die Buchungen mit dem Festschreiben.".to_string()];
+    let r = co.regeln();
+    let mut notes = if r.kasse.is_empty() {
+        vec!["Halte Einnahmen und Ausgaben in bar täglich fest (§ 146 Abs. 1 AO). Endgültig werden die Buchungen mit dem Festschreiben.".to_string()]
+    } else {
+        r.kasse.iter().map(|x| x.to_string()).chain(["Halte Einnahmen und Ausgaben in bar täglich fest. Endgültig werden die Buchungen mit dem Festschreiben.".to_string()]).collect()
+    };
     if let Some(d) = v["negative"].as_str() {
         notes.insert(0, format!("Am {} ist der Bestand negativ. Das kann bei Bargeld nicht stimmen.", de(d)));
     }
     Ok(Report {
-        id: "kasse".into(), title: "Kassenbuch".into(), subtitle: format!("{} bis {}", de(from), de(to)), from: from.into(), to: to.into(),
-        columns: cols(&[("Datum", false), ("Nr.", false), ("Text", false), ("Beleg", false), ("Einnahme", true), ("Ausgabe", true), ("Bestand", true)]), rows: out, notes, meta: json!({ "closing": v["closing"] }),
+        id: "kasse".into(), title: r.worte.kassenbuch.into(), subtitle: format!("{} bis {}", de(from), de(to)), from: from.into(), to: to.into(),
+        columns: cols(co, &[("Datum", false), ("Nr.", false), ("Text", false), ("Beleg", false), ("Einnahme", true), ("Ausgabe", true), ("Bestand", true)]), rows: out, notes, meta: json!({ "closing": v["closing"] }),
     })
+}
+
+/// Umsatzsteuer und Ergebnis mit der Auswertung, die das Land dafür vorsieht
+pub fn steuer(c: &Connection, co: &Company, from: &str, to: &str) -> Res<Report> {
+    nach_land(c, co, co.regeln().steuerbericht, from, to)
+}
+pub fn ergebnis(c: &Connection, co: &Company, from: &str, to: &str) -> Res<Report> {
+    nach_land(c, co, co.regeln().ergebnisbericht, from, to)
+}
+fn nach_land(c: &Connection, co: &Company, id: &str, from: &str, to: &str) -> Res<Report> {
+    (co.land.bericht(id).ok_or("Diese Auswertung gibt es nicht.")?.bauen)(c, co, from, to)
 }
 
 pub fn build(c: &Connection, co: &Company, p: &Value) -> Res<Report> {
@@ -669,19 +716,19 @@ pub fn build(c: &Connection, co: &Company, p: &Value) -> Res<Report> {
         return Err("Bitte einen gültigen Zeitraum wählen.".into());
     }
     let id = p["id"].as_str().unwrap_or("");
-    let mut r = match id {
-        "euer" => euer(c, co, from, to),
-        "bwa" => bwa(c, co, from, to),
-        "susa" => susa(c, co, from, to),
-        "ustva" => ustva(c, co, from, to),
-        "op" => open_items(c, co, to),
-        "journal" => journal(c, co, from, to),
-        "zm" => zm(c, co, from, to),
-        "kasse" => cash_book(c, co, from, to),
-        "konto" => ledger(c, co, p["account"].as_str().unwrap_or(""), from, to),
-        _ => Err("Diese Auswertung gibt es nicht.".into()),
+    let land = co.regeln();
+    let mut r = match co.land.bericht(id) {
+        Some(b) => (b.bauen)(c, co, from, to),
+        None if id == "konto" => ledger(c, co, p["account"].as_str().unwrap_or(""), from, to),
+        None => Err(if crate::land::ALLE.iter().any(|l| l.bericht(id).is_some()) { format!("Diese Auswertung gibt es für Firmen {} nicht.", land.ort) } else { "Diese Auswertung gibt es nicht.".into() }),
     }?;
-    if let Some(n) = crate::pruefstand::tax_note(to).filter(|_| ["euer", "bwa", "susa", "ustva"].contains(&id)) {
+    // Reine Listen brauchen den Hinweis nicht
+    let plain = ["op", "journal", "konto", "kasse", "zm"].contains(&id);
+    if !land.hinweis.is_empty() {
+        if !plain {
+            r.notes.insert(0, land.hinweis.into());
+        }
+    } else if let Some(n) = crate::pruefstand::tax_note(to).filter(|_| !plain) {
         r.notes.insert(0, n.into());
     }
     Ok(r)

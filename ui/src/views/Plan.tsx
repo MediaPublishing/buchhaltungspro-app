@@ -40,7 +40,7 @@ export function Forecast({ p, small }: { p: Json; small?: boolean }) {
   )
 }
 
-const KIND: Record<string, string> = { kunde: 'Kunde', lieferant: 'Lieferant', abo: 'Wiederkehrend', plan: 'Geplant', steuer: 'Finanzamt' }
+const KIND: Record<string, string> = { kunde: 'Kunde', lieferant: 'Lieferant', abo: 'Wiederkehrend', plan: 'Geplant' }
 
 function ItemDialog({ item, onClose }: { item: Json; onClose: () => void }) {
   const { bump } = useApp()
@@ -61,25 +61,24 @@ function ItemDialog({ item, onClose }: { item: Json; onClose: () => void }) {
 }
 
 export function Plan() {
-  const { go, bump, company, toast } = useApp()
+  const { go, bump, company, toast, land } = useApp()
   const { run } = useAction()
   const [months, setMonths] = useState('6')
   const { data: p, error } = useLoad('plan', { months: +months })
   const [edit, setEdit] = useState<Json | null>(null)
   const blank = { label: '', amount: 0, date: today(), every: 1, end_date: '' }
   const pct = (v: string) => { const n = +v.replace(/\D/g, ''); if (n > 60) return toast('Möglich sind 0 bis 60 Prozent.', { error: true }); run(async () => { await call('company.update', { tax_reserve: n }); bump() }) }
-  const corp = /^(GmbH|UG)/.test(company.legal_form)
   return (
     <Page title="Planung" sub="Was dir gehört und was schon verplant ist" actions={<><Segmented label="Zeitraum" value={months} onChange={setMonths} options={[['3', '3 Monate'], ['6', '6 Monate'], ['12', '12 Monate']]} /><Button kind="primary" icon={<Plus size={15} />} onClick={() => setEdit(blank)}>Posten einplanen</Button></>}>
       {edit && <ItemDialog item={edit} onClose={() => setEdit(null)} />}
       {!p ? <Loading error={error} /> : <div className="plan-grid">
         <section className="card span"><h2>Voraussichtlicher Kontostand</h2>{p.lowest.balance < 0 && <p className="notice bad"><CircleAlert size={15} />Am {date(p.lowest.date)} fehlen dir voraussichtlich {eur(-p.lowest.balance)}.</p>}<Forecast p={p} /></section>
         <section className="card free"><h2>Davon ist frei</h2>
-          <dl><dt>Bank und Kasse heute</dt><dd>{eur(p.start)}</dd><dt>Umsatzsteuer</dt><dd>{eur(-p.vat)}</dd><dt>Offene Rechnungen, 30 Tage</dt><dd>{eur(-p.bills)}</dd><dt>Rücklage Steuern auf den Gewinn</dt><dd>{eur(-p.reserve.amount)}</dd></dl>
+          <dl><dt>Bank und Kasse heute</dt><dd>{eur(p.start)}</dd><dt>{land.worte.steuer}</dt><dd>{eur(-p.vat)}</dd><dt>Offene Rechnungen, 30 Tage</dt><dd>{eur(-p.bills)}</dd><dt>Rücklage Steuern auf den Gewinn</dt><dd>{eur(-p.reserve.amount)}</dd></dl>
           <p className="free-sum"><span>Frei verfügbar</span><b className={`num big ${p.free < 0 ? 'neg' : ''}`}>{eur(p.free)}</b></p>
-          <Field label="Rücklage in Prozent vom Gewinn" hint={`Gewinn ${p.today.slice(0, 4)} bisher ${eur(p.reserve.profit)}, schon gezahlt ${eur(p.reserve.paid)}. ${corp ? 'Für Körperschaft- und Gewerbesteuer.' : 'Für Einkommen- und Gewerbesteuer.'} Deinen Satz kennt deine Steuerberatung.`}>{(id) => <TextInput id={id} inputMode="numeric" value={String(p.reserve.percent)} onCommit={pct} />}</Field></section>
+          <Field label="Rücklage in Prozent vom Gewinn" hint={`Gewinn ${p.today.slice(0, 4)} bisher ${eur(p.reserve.profit)}, schon gezahlt ${eur(p.reserve.paid)}. ${land.texte.ruecklage[company.kapital ? 1 : 0]} Frag nach deinem Satz bei ${land.worte.mit_berater}.`}>{(id) => <TextInput id={id} inputMode="numeric" value={String(p.reserve.percent)} onCommit={pct} />}</Field></section>
         <section className="card span"><h2>Was kommt und was geht</h2>
-          {p.events.length ? <table className="list compact"><thead><tr><th>Datum</th><th>Was</th><th>Art</th><th className="r">Betrag</th><th className="r">Stand danach</th></tr></thead><tbody>{p.events.map((e: Json, i: number) => <tr key={i} className="static"><td className="num">{date(e.date)}</td><td>{e.document ? <button type="button" className="link plain" onClick={() => go('doc', { id: e.document })}>{e.label}</button> : e.label}{e.late && <Tag tone="red">überfällig</Tag>}</td><td className="soft">{KIND[e.kind]}</td><td className="r"><Amount c={e.amount} signed /></td><td className={`r num ${e.balance < 0 ? 'neg' : ''}`}>{eur(e.balance)}</td></tr>)}</tbody></table> : <Empty title="Noch nichts absehbar">Plane Miete, Versicherungen oder andere feste Kosten ein.</Empty>}
+          {p.events.length ? <table className="list compact"><thead><tr><th>Datum</th><th>Was</th><th>Art</th><th className="r">Betrag</th><th className="r">Stand danach</th></tr></thead><tbody>{p.events.map((e: Json, i: number) => <tr key={i} className="static"><td className="num">{date(e.date)}</td><td>{e.document ? <button type="button" className="link plain" onClick={() => go('doc', { id: e.document })}>{e.label}</button> : e.label}{e.late && <Tag tone="red">überfällig</Tag>}</td><td className="soft">{KIND[e.kind] ?? land.worte.amt}</td><td className="r"><Amount c={e.amount} signed /></td><td className={`r num ${e.balance < 0 ? 'neg' : ''}`}>{eur(e.balance)}</td></tr>)}</tbody></table> : <Empty title="Noch nichts absehbar">Plane Miete, Versicherungen oder andere feste Kosten ein.</Empty>}
           {p.notes.map((n: string) => <p key={n} className="soft note">{n}</p>)}</section>
         <section className="card"><h2>Eingeplant</h2>{p.plan.length ? <ul className="plan-items">{p.plan.map((i: Json) => <li key={i.id}><div><b>{i.label}</b><small>{i.every ? `${everyText(i.every)} ab ${date(i.date)}` : date(i.date)}</small></div><Amount c={i.amount} signed /><IconButton label={`${i.label} bearbeiten`} onClick={() => setEdit(i)}><Pencil size={14} /></IconButton></li>)}</ul> : <p className="soft">Feste Kosten wie Miete oder Gehälter trägst du hier einmal ein, dann rechnet die Vorschau mit ihnen.</p>}</section>
       </div>}

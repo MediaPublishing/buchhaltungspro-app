@@ -34,7 +34,7 @@ function Vorher({ v, zweck, firma }: { v: Json; zweck: Zweck; firma: string }) {
       : zweck === 'tabelle' ? <>Die Überschriften und die ersten drei Zeilen deiner Tabelle gehen an <b>{v.anbieter.firma}</b>. Der Rest bleibt hier.</>
       : <>Deine Nachrichten gehen an <b>{v.anbieter.firma}</b>. Möchte {v.anbieter.name} Belege, Konten oder Auswertungen sehen, zeige ich dir die Daten jedes Mal vorher und frage.</>}</p>
     {v.anbieter.id === 'openrouter' && <p className="notice">{v.anbieter.hinweis}</p>}
-    {docs.length > 0 && <table className="list compact"><thead><tr><th>Kontakt</th><th>Datum</th><th className="r">Betrag</th></tr></thead><tbody>{docs.slice(0, 5).map((d) => <tr key={d.beleg} className="static"><td>{d.kontakt || 'Unbekannt'}</td><td className="num">{date(d.datum)}</td><td className="r num">{d.betrag} €</td></tr>)}</tbody></table>}
+    {docs.length > 0 && <table className="list compact"><thead><tr><th>Kontakt</th><th>Datum</th><th className="r">Betrag</th></tr></thead><tbody>{docs.slice(0, 5).map((d) => <tr key={d.beleg} className="static"><td>{d.kontakt || 'Unbekannt'}</td><td className="num">{date(d.datum)}</td><td className="r num">{d.betrag}</td></tr>)}</tbody></table>}
     {docs.length > 5 && <p className="soft">und {plural(docs.length - 5, 'weiterer', 'weitere')}</p>}
     <h3>Genau diese Daten gehen hinaus, dazu nur eine feste Anweisung von Buchhaltungspro</h3><Wortlaut data={v.pakete.map((p: Json) => p.daten)} />
     <p>{v.anbieter.daten} Prüfe, ob du das mit den Daten deiner Kunden und Lieferanten darfst.</p>

@@ -2,7 +2,7 @@
 //! Das ist ein Kassenbuch für die offene Ladenkasse, keine Registrierkasse mit technischer Sicherheitseinrichtung.
 use crate::{
     db::{self, audit, de, exec, int, row, rows, text, Company, Res},
-    money::{self, Cents},
+    money::Cents,
     workspace,
 };
 use rusqlite::{params, Connection};
@@ -86,8 +86,6 @@ pub fn list(c: &Connection, co: &Company, from: &str, to: &str) -> Res<Value> {
     }))
 }
 
-const COINS: [i64; 15] = [50000, 20000, 10000, 5000, 2000, 1000, 500, 200, 100, 50, 20, 10, 5, 2, 1];
-
 /// Hält eine Zählung fest. Eine Differenz bleibt sichtbar, gebucht wird sie nur von Hand.
 pub fn count(c: &Connection, co: &Company, p: &Value) -> Res<Value> {
     let date = p["date"].as_str().unwrap_or("");
@@ -97,7 +95,7 @@ pub fn count(c: &Connection, co: &Company, p: &Value) -> Res<Value> {
     let mut sum = 0;
     for (k, v) in p["detail"].as_object().into_iter().flatten() {
         let (coin, n) = (k.parse::<i64>().unwrap_or(0), v.as_i64().unwrap_or(-1));
-        if !COINS.contains(&coin) || !(0..=100_000).contains(&n) {
+        if !co.regeln().geldstuecke.contains(&coin) || !(0..=100_000).contains(&n) {
             return Err("Bitte prüfe die Stückzahlen.".into());
         }
         sum += coin * n;
@@ -106,7 +104,7 @@ pub fn count(c: &Connection, co: &Company, p: &Value) -> Res<Value> {
     exec(c, "INSERT INTO cash_counts(company_id, date, counted, book, detail_json, created) VALUES(?,?,?,?,?,?)", params![co.id, date, sum, book, p["detail"].to_string(), db::now()])?;
     let id = c.last_insert_rowid();
     let diff = sum - book;
-    audit(c, co.id, "gezählt", "kasse", id, &format!("Kasse am {} gezählt: {} €, laut Kassenbuch {} €{}", de(date), money::fmt(sum), money::fmt(book), if diff == 0 { String::new() } else { format!(", Differenz {} €", money::fmt(diff)) }), p["detail"].clone())?;
+    audit(c, co.id, "gezählt", "kasse", id, &format!("Kasse am {} gezählt: {}, laut {} {}{}", de(date), co.geld(sum), co.land.bericht("kasse").map_or("Buch", |b| b.reiter), co.geld(book), if diff == 0 { String::new() } else { format!(", Differenz {}", co.geld(diff)) }), p["detail"].clone())?;
     Ok(json!({ "id": id, "counted": sum, "book": book, "difference": diff }))
 }
 

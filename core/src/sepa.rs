@@ -1,10 +1,12 @@
 //! Zahlungsdatei für offene Lieferantenrechnungen (SEPA-Überweisung, pain.001.001.09).
+//! In der Schweiz entsteht dieselbe Meldung nach den Swiss Payment Standards, nur für Franken im Inland. Ihr Schema liegt nicht im Projekt.
 //! Die App überweist nichts. Die Datei lädst du selbst im Online-Banking hoch und gibst sie dort frei.
 use crate::{
     db::{self, audit, de, exec, row, rows, Company, Res},
     einvoice::Xml,
     extract::iban_ok,
-    money::{self, Cents},
+    money::Cents,
+    qrrechnung::{self, Adresse, QrRechnung},
 };
 use rusqlite::{params, Connection};
 use serde_json::{json, Value};
@@ -13,7 +15,7 @@ use unicode_normalization::{char::is_combining_mark, UnicodeNormalization};
 /// Lateinische Schreibweise für Banken: Akzente und Sonderformen werden zum Grundbuchstaben, übrige Zeichen zu Leerzeichen.
 /// Der zweite Wert sagt, ob dabei Buchstaben oder Ziffern anderer Schriften verloren gingen.
 /// `wide` lässt für den GiroCode Umlaute, ß und alle Zeichen der Tastatur stehen.
-fn latin(t: &str, wide: bool) -> (String, bool) {
+pub(crate) fn latin(t: &str, wide: bool) -> (String, bool) {
     let (mut o, mut lost) = (String::new(), false);
     // Aus „u“ und losem Trema wird erst wieder „ü“. So schreibt macOS Dateinamen.
     for c in t.nfc() {
@@ -66,12 +68,53 @@ pub fn name_missing(names: &[String]) -> String {
     format!("Für {list} fehlt eine lateinische Schreibweise. Banken nehmen bei Überweisungen keine anderen Buchstaben an. Öffne den Kontakt unter „Kontakte“ und schreibe den Namen dort mit lateinischen Buchstaben, so wie er beim Konto des Empfängers steht.")
 }
 
+/// In der Schweiz gelten eigene Vorgaben (SPS): Franken im Inland, Anschrift in Feldern, QR- oder Creditor-Referenz.
+fn schweiz(co: &Company) -> bool {
+    co.regeln().waehrung == "CHF"
+}
+
+/// Anschrift des Empfängers: aus dem Code der QR-Rechnung, solange die IBAN dieselbe ist, sonst vom Kontakt
+fn empfaenger(d: &Value, iban: &str) -> Adresse {
+    let qr = d["qr"].as_str().and_then(|s| serde_json::from_str::<QrRechnung>(s).ok()).filter(|q| q.iban == iban && !q.empfaenger.ort.is_empty() && q.empfaenger.land.len() == 2);
+    let mut a = qr.map(|q| q.empfaenger).unwrap_or_else(|| Adresse::aus(d, String::new()));
+    for f in [&mut a.strasse, &mut a.nr, &mut a.plz, &mut a.ort] {
+        *f = latin(f, false).0;
+    }
+    a.land.make_ascii_uppercase();
+    a
+}
+
+/// Warum die App eine Rechnung in der Schweiz nicht in die Zahlungsdatei nimmt. Leer heißt, dass alles passt.
+fn sperre(d: &Value, iban: &str, a: &Adresse) -> String {
+    let s = |k: &str| d[k].as_str().unwrap_or("");
+    if !s("currency").is_empty() {
+        return format!("Die Rechnung lautet auf {}. Zahlungen in anderen Währungen kann die App nicht. Zahle sie im E-Banking.", if s("currency") == "?" { "eine andere Währung" } else { s("currency") });
+    }
+    if iban.is_empty() {
+        return "Die IBAN fehlt. Trage sie beim Kontakt ein.".into();
+    }
+    if !iban_ok(iban) {
+        return "Die IBAN stimmt nicht. Vergleiche sie mit der Rechnung.".into();
+    }
+    if !iban.starts_with("CH") && !iban.starts_with("LI") {
+        return "Das Konto liegt im Ausland. Die Zahlungsdatei geht nur für Konten in der Schweiz und in Liechtenstein.".into();
+    }
+    if let Err(m) = qrrechnung::kombination(iban, s("pay_ref")) {
+        return format!("{m} Trage die Zahlungsreferenz beim Beleg ein.");
+    }
+    if a.ort.is_empty() || a.land.len() != 2 {
+        return "Beim Kontakt fehlen Ort oder Land. Beides ist seit November 2026 Pflicht.".into();
+    }
+    String::new()
+}
+
 pub fn payable(c: &Connection, co: &Company) -> Res<Value> {
     let mut v = rows(
         c,
         "SELECT d.id, d.partner, d.number, d.doc_date, d.due_date, d.gross, COALESCE(NULLIF(d.iban,''), k.iban, '') iban, COALESCE(k.iban,'') known_iban, COALESCE(k.name,'') contact,
           d.gross - COALESCE((SELECT SUM(amount) FROM allocations a WHERE a.document_id=d.id),0) open,
-          (SELECT MAX(r.date) FROM payment_items i JOIN payment_runs r ON r.id=i.run_id WHERE i.document_id=d.id) in_file
+          (SELECT MAX(r.date) FROM payment_items i JOIN payment_runs r ON r.id=i.run_id WHERE i.document_id=d.id) in_file,
+          d.pay_ref, d.currency, json_extract(d.fields_json, '$.qr.daten') qr, k.street, k.zip, k.city, k.country
          FROM documents d LEFT JOIN contacts k ON k.id=d.contact_id WHERE d.company_id=? AND d.direction='eingang' AND d.status='gebucht' ORDER BY d.due_date='', d.due_date, d.id",
         params![co.id],
     )?;
@@ -82,16 +125,29 @@ pub fn payable(c: &Connection, co: &Company) -> Res<Value> {
         let known = d["known_iban"].as_str().unwrap_or("").replace(' ', "");
         // Eine geänderte Bankverbindung ist das häufigste Zeichen für eine gefälschte Rechnung
         d["iban_changed"] = json!(!known.is_empty() && !iban.is_empty() && known != iban);
+        let a = empfaenger(d, &iban);
+        if schweiz(co) {
+            d["sperre"] = json!(sperre(d, &iban, &a));
+            d["adresse"] = json!(a);
+        }
+        for k in ["qr", "street", "zip", "city", "country"] {
+            d.as_object_mut().unwrap().remove(k);
+        }
     }
     let runs = rows(c, "SELECT r.*, b.name bank FROM payment_runs r JOIN bank_accounts b ON b.id=r.bank_id WHERE r.company_id=? ORDER BY r.id DESC LIMIT 20", params![co.id])?;
     Ok(json!({ "items": v, "runs": runs }))
 }
 
 pub fn build(c: &Connection, co: &Company, p: &Value) -> Res<(String, Vec<u8>)> {
+    co.land.braucht("sepa")?;
     let bank = row(c, "SELECT id, name, iban FROM bank_accounts WHERE id=? AND company_id=?", params![p["bank_id"].as_i64(), co.id])?.ok_or("Bitte wähle das Konto, von dem du zahlst.")?;
     let from = bank["iban"].as_str().unwrap_or("").replace(' ', "");
     if !iban_ok(&from) {
         return Err(format!("Beim Bankkonto „{}“ fehlt die IBAN. Trage sie unter Bank ein.", bank["name"].as_str().unwrap_or("")));
+    }
+    let ch = schweiz(co);
+    if ch && (!(from.starts_with("CH") || from.starts_with("LI")) || qrrechnung::ist_qr_iban(&from)) {
+        return Err(format!("Das Bankkonto „{}“ braucht eine normale IBAN aus der Schweiz oder Liechtenstein. Eine QR-IBAN ist nur zum Empfangen da.", bank["name"].as_str().unwrap_or("")));
     }
     let date = p["date"].as_str().unwrap_or("");
     if !db::valid_date(date) || date < db::today().as_str() {
@@ -105,21 +161,28 @@ pub fn build(c: &Connection, co: &Company, p: &Value) -> Res<(String, Vec<u8>)> 
     let list = payable(c, co)?;
     let mut nameless: Vec<String> = vec![];
     let mut items: Vec<(i64, String, String, Cents, String)> = vec![];
+    let mut inland: Vec<(String, Adresse)> = vec![];
     for id in &ids {
         let d = list["items"].as_array().into_iter().flatten().find(|d| d["id"].as_i64() == Some(*id)).ok_or("Eine der Rechnungen ist nicht mehr offen. Lade die Liste neu.")?;
         let t = |k: &str| d[k].as_str().unwrap_or("").to_string();
+        if let Some(m) = d["sperre"].as_str().filter(|m| !m.is_empty()) {
+            return Err(format!("„{}“ geht nicht in die Zahlungsdatei: {m}", t("partner")));
+        }
         if d["iban_ok"] != true {
             return Err(format!("Bei „{}“ fehlt eine gültige IBAN.", t("partner")));
         }
         if d["in_file"].is_string() && p["again"] != true {
-            return Err(format!("„{}“ steht schon in einer Zahlungsdatei zum {}. Prüfe erst im Online-Banking, ob sie ausgeführt wurde.", t("partner"), de(&t("in_file"))));
+            return Err(format!("„{}“ steht schon in einer Zahlungsdatei zum {}. Prüfe erst im {}, ob sie ausgeführt wurde.", t("partner"), de(&t("in_file")), if schweiz(co) { "E-Banking" } else { "Online-Banking" }));
         }
         if d["iban_changed"] == true && p["trust"] != true {
             return Err(format!("Bei „{}“ weicht die IBAN auf der Rechnung von der gespeicherten ab. Frag beim Lieferanten unter der bekannten Nummer nach, bevor du zahlst.", t("partner")));
         }
         // Am gebuchten Beleg ist der Name fest. Eine lateinische Schreibweise steht dann beim Kontakt.
         match name(&[&t("partner"), &t("contact")], false) {
-            Some(n) => items.push((*id, n, t("iban").replace(' ', ""), d["open"].as_i64().unwrap_or(0), purpose(&t("number"), *id, false))),
+            Some(n) => {
+                items.push((*id, n, t("iban").replace(' ', ""), d["open"].as_i64().unwrap_or(0), purpose(&t("number"), *id, false)));
+                inland.push((t("pay_ref"), serde_json::from_value(d["adresse"].clone()).unwrap_or_default()));
+            }
             None if !nameless.contains(&t("partner")) => nameless.push(t("partner")),
             None => {}
         }
@@ -150,10 +213,24 @@ pub fn build(c: &Connection, co: &Company, p: &Value) -> Res<(String, Vec<u8>)> 
             x.el("BtchBookg", "false");
             x.el("NbOfTxs", &items.len().to_string());
             x.el("CtrlSum", &dec(total));
-            x.wrap("PmtTpInf", |x| x.wrap("SvcLvl", |x| x.el("Cd", "SEPA")));
+            if !ch {
+                x.wrap("PmtTpInf", |x| x.wrap("SvcLvl", |x| x.el("Cd", "SEPA")));
+            }
             x.wrap("ReqdExctnDt", |x| x.el("Dt", date));
             x.wrap("Dbtr", |x| x.el("Nm", &own));
             x.wrap("DbtrAcct", |x| x.wrap("Id", |x| x.el("IBAN", &from)));
+            if ch {
+                // Die Clearingnummer der Bank steht in der IBAN, Stellen 5 bis 9
+                let bc = from[4..9].trim_start_matches('0');
+                x.wrap("DbtrAgt", |x| x.wrap("FinInstnId", |x| x.wrap("ClrSysMmbId", |x| {
+                    x.wrap("ClrSysId", |x| x.el("Cd", "CHBCC"));
+                    x.el("MmbId", bc);
+                })));
+                for ((id, name, iban, amount, text), (reference, a)) in items.iter().zip(&inland) {
+                    x.wrap("CdtTrfTxInf", |x| ueberweisung_ch(x, &format!("BP-{run}-{id}"), name, iban, &dec(*amount), text, reference, a));
+                }
+                return;
+            }
             x.wrap("DbtrAgt", |x| x.wrap("FinInstnId", |x| x.wrap("Othr", |x| x.el("Id", "NOTPROVIDED"))));
             x.el("ChrgBr", "SLEV");
             for (id, name, iban, amount, text) in &items {
@@ -171,8 +248,38 @@ pub fn build(c: &Connection, co: &Company, p: &Value) -> Res<(String, Vec<u8>)> 
     for (id, _, _, amount, _) in &items {
         exec(c, "INSERT INTO payment_items(run_id, document_id, amount) VALUES(?,?,?)", params![run, id, amount])?;
     }
-    audit(c, co.id, "erstellt", "zahlungsdatei", run, &format!("Zahlungsdatei {msg} mit {} Überweisungen über {} € zum {} erstellt", items.len(), money::fmt(total), de(date)), json!(ids))?;
-    Ok((format!("SEPA-Ueberweisung {date} {}.xml", items.len()), x.0.into_bytes()))
+    audit(c, co.id, "erstellt", "zahlungsdatei", run, &format!("Zahlungsdatei {msg} mit {} Überweisungen über {} zum {} erstellt", items.len(), co.geld(total), de(date)), json!(ids))?;
+    Ok((format!("{} {date} {}.xml", if ch { "Zahlungsauftrag" } else { "SEPA-Ueberweisung" }, items.len()), x.0.into_bytes()))
+}
+
+/// Eine Überweisung in Franken im Inland nach SPS, siehe reference/laender/schweiz.md Abschnitt 9. Leere Felder sind dort nicht erlaubt.
+#[allow(clippy::too_many_arguments)]
+fn ueberweisung_ch(x: &mut Xml, id: &str, name: &str, iban: &str, betrag: &str, text: &str, referenz: &str, a: &Adresse) {
+    x.wrap("PmtId", |x| {
+        x.el("InstrId", id);
+        x.el("EndToEndId", id);
+    });
+    x.wrap("Amt", |x| x.at("InstdAmt", "Ccy=\"CHF\"", betrag));
+    x.wrap("Cdtr", |x| {
+        x.el("Nm", name);
+        x.wrap("PstlAdr", |x| {
+            for (k, v) in [("StrtNm", &a.strasse), ("BldgNb", &a.nr), ("PstCd", &a.plz), ("TwnNm", &a.ort), ("Ctry", &a.land)] {
+                if !v.is_empty() {
+                    x.el(k, v);
+                }
+            }
+        });
+    });
+    x.wrap("CdtrAcct", |x| x.wrap("Id", |x| x.el("IBAN", iban)));
+    x.wrap("RmtInf", |x| {
+        if referenz.is_empty() {
+            return x.el("Ustrd", text);
+        }
+        x.wrap("Strd", |x| x.wrap("CdtrRefInf", |x| {
+            x.wrap("Tp", |x| x.wrap("CdOrPrtry", |x| if referenz.starts_with("RF") { x.el("Cd", "SCOR") } else { x.el("Prtry", "QRR") }));
+            x.el("Ref", referenz);
+        }));
+    });
 }
 
 /// Nimmt eine nicht verwendete Datei zurück. Die Rechnungen gelten dann wieder als nicht beauftragt.

@@ -1,7 +1,7 @@
 import { ArrowLeft, ArrowRight, BookOpenText, Check, CircleAlert, CircleCheck, FileUp, FolderOpen, ReceiptText, Scale, Sparkles, Undo2, Users } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { errText, useAction, useApp, useLoad, type Account } from '../app'
-import { date, dateTime, eur, money, plural } from '../fmt'
+import { date, dateTime, eur, money, plural, satz } from '../fmt'
 import { call, reveal, SHOW_FILE, toB64, type Json } from '../host'
 import { AccountPicker, Button, DateInput, Empty, Field, Loading, Page, Segmented, Select, Tag, Unchecked } from '../ui'
 import { SpaltenKnopf } from './Ki'
@@ -10,11 +10,13 @@ import { SpaltenKnopf } from './Ki'
 type Kind = '' | 'kontakte' | 'posten' | 'buchungen' | 'anfangsbestaende'
 const KINDS: [Kind, string, string, typeof Users][] = [
   ['', 'Selbst erkennen', 'Ich sehe an den Überschriften, was in der Datei steckt', Sparkles],
-  ['kontakte', 'Kontakte', 'Kunden und Lieferanten mit Anschrift, IBAN und Zahlungsziel, auch als DATEV-Stammdaten', Users],
+  ['kontakte', 'Kontakte', 'Kunden und Lieferanten mit Anschrift, IBAN und Zahlungsziel', Users],
   ['anfangsbestaende', 'Anfangsbestände', 'Salden deiner Konten zum Jahreswechsel, aus der Summen- und Saldenliste', Scale],
   ['posten', 'Offene Posten', 'Rechnungen, die noch nicht bezahlt sind', ReceiptText],
-  ['buchungen', 'Buchungen', 'Einzelne Buchungen aus einer Tabelle oder einem DATEV-Buchungsstapel', BookOpenText],
+  ['buchungen', 'Buchungen', 'Einzelne Buchungen aus einer Tabelle', BookOpenText],
 ]
+/** Zusatz, wo das Land DATEV-Dateien kennt */
+const DATEV: Partial<Record<Kind, string>> = { kontakte: ', auch als DATEV-Stammdaten', buchungen: ' oder einem DATEV-Buchungsstapel' }
 interface Source { name: string; b64: string; kind?: Kind }
 /** Ein ZIP zerlegt der Rechenkern in seine Tabellen. Auch XLSX ist im Kern ein ZIP und bleibt ganz. */
 const packed = (f: Source) => /\.zip$/i.test(f.name) || (f.b64.startsWith('UEsD') && !/\.xlsx$/i.test(f.name))
@@ -24,7 +26,7 @@ const LEVEL: Record<string, [string, 'red' | 'amber' | 'grey']> = { fehler: ['Fe
 
 /** Umstieg von einem anderen Programm: Datei, Spalten, Prüfung, Übernahme. Die Vorschau bucht im Rechenkern zur Probe, deshalb zeigt sie genau das spätere Ergebnis. */
 export function Umstieg() {
-  const { bump, toast, go, ask, company, params } = useApp()
+  const { bump, toast, go, ask, company, params, land, kann } = useApp()
   const { run, busy } = useAction()
   const [step, setStep] = useState(0)
   const [kind, setKind] = useState<Kind>(params?.kind ?? '')
@@ -109,13 +111,13 @@ export function Umstieg() {
 
       {step === 0 && <div className="takeover">
         <section className="card"><h2>Dateien aus deinem alten Programm</h2>
-          <div className="dropzone small"><Empty icon={<FileUp size={28} />} title="CSV, Excel, DATEV oder ZIP" action={<Button kind="primary" busy={reading} onClick={() => input.current?.click()}>Dateien wählen</Button>}>Suche im alten Programm nach „Export“. Du kannst mehrere Dateien auf einmal hierher ziehen, ein ZIP öffne ich selbst.</Empty></div>
+          <div className="dropzone small"><Empty icon={<FileUp size={28} />} title={kann('datev') ? 'CSV, Excel, DATEV oder ZIP' : 'CSV, Excel oder ZIP'} action={<Button kind="primary" busy={reading} onClick={() => input.current?.click()}>Dateien wählen</Button>}>Suche im alten Programm nach „Export“. Du kannst mehrere Dateien auf einmal hierher ziehen, ein ZIP öffne ich selbst.</Empty></div>
           {error && <p className="notice bad" role="alert"><CircleAlert size={15} />{file ? `${file.name}: ` : ''}{error}</p>}
           {queue.length > 0 && <div className="row"><Button onClick={forward}>Diese Datei auslassen</Button><small>Danach {names(queue)}</small></div>}
           <p className="soft">Bis zum letzten Schritt ändert sich nichts an deiner Buchhaltung.</p></section>
         <section className="card"><h2>Was steckt darin?</h2>
-          <div className="pick" role="group" aria-label="Was steckt darin?">{KINDS.map(([k, l, d, Icon]) => <button key={k} type="button" aria-pressed={kind === k} className={`choice ${kind === k ? 'on' : ''}`} onClick={() => { setKind(k); if (file && error) show(file, k); else setError('') }}><Icon size={18} /><span><b>{l}</b><small>{d}</small></span></button>)}</div>
-          {kind === 'buchungen' && <Unchecked id="datev" />}
+          <div className="pick" role="group" aria-label="Was steckt darin?">{KINDS.map(([k, l, d, Icon]) => <button key={k} type="button" aria-pressed={kind === k} className={`choice ${kind === k ? 'on' : ''}`} onClick={() => { setKind(k); if (file && error) show(file, k); else setError('') }}><Icon size={18} /><span><b>{l}</b><small>{d}{kann('datev') && DATEV[k]}</small></span></button>)}</div>
+          {kind === 'buchungen' && kann('datev') && <Unchecked id="datev" />}
           <p className="soft">Zum Jahreswechsel reichen Kontakte, Anfangsbestände und offene Posten. Übernimmst du stattdessen alle Buchungen des Jahres, stecken die offenen Rechnungen schon darin.</p></section>
       </div>}
 
@@ -134,9 +136,9 @@ export function Umstieg() {
 
         {step === 2 && <>
           {kind === 'posten' && <section className="card"><h2>Wie sollen die Posten zählen?</h2><div className="grid2">
-            <Field wide label="Wofür zählen die Beträge?" hint={o.count === 'vortrag' ? 'Umsatz und Steuer stehen schon in der alten Buchhaltung. Hier verfolge ich nur noch die Zahlung.' : 'Umsatz und Steuer zählen, sobald die Zahlung kommt. So brauchst du es für die EÜR und die Ist-Versteuerung.'}>{() => <Segmented label="Wofür zählen die Beträge?" value={o.count} onChange={(v) => change({ count: v })} options={[['zahlung', 'Zählen mit der Zahlung'], ['vortrag', 'Schon im alten Programm gezählt']]} />}</Field>
+            <Field wide label="Wofür zählen die Beträge?" hint={o.count === 'vortrag' ? 'Umsatz und Steuer stehen schon in der alten Buchhaltung. Hier verfolge ich nur noch die Zahlung.' : `Umsatz und Steuer zählen, sobald die Zahlung kommt. So brauchst du es für die ${land.worte.ergebnis} und wenn die Steuer erst mit der Zahlung fällig wird.`}>{() => <Segmented label="Wofür zählen die Beträge?" value={o.count} onChange={(v) => change({ count: v })} options={[['zahlung', 'Zählen mit der Zahlung'], ['vortrag', 'Schon im alten Programm gezählt']]} />}</Field>
             {pv.mapping.role == null && <Field label="In der Datei stehen">{(id) => <Select id={id} value={o.direction} onChange={(v) => change({ direction: v })} options={[['ausgang', 'Rechnungen an Kunden'], ['eingang', 'Rechnungen von Lieferanten']]} />}</Field>}
-            {pv.mapping.tax == null && <Field label="Steuersatz der Rechnungen">{(id) => <Select id={id} value={o.rate == null ? '' : String(o.rate)} onChange={(v) => change({ rate: v === '' ? null : +v })} options={[['', 'wie in der Firma üblich'], ['19', '19 %'], ['7', '7 %'], ['0', 'ohne Umsatzsteuer']]} />}</Field>}
+            {pv.mapping.tax == null && <Field label="Steuersatz der Rechnungen">{(id) => <Select id={id} value={o.rate == null ? '' : String(o.rate)} onChange={(v) => change({ rate: v === '' ? null : +v })} options={[['', 'wie in der Firma üblich'], ...land.saetze.map((s) => [String(s), `${satz(s)} %`] as [string, string]), ['0', `ohne ${land.worte.steuer}`]]} />}</Field>}
             {o.count === 'zahlung' && <><Field label="Erlöskonto" hint="Leer lassen für das übliche Konto.">{(id) => <AccountPicker id={id} value={o.income ?? ''} filter={(a) => a.kind === 'ertrag'} placeholder="übliches Erlöskonto" onChange={(a: Account) => change({ income: a.no })} />}</Field>
               <Field label="Aufwandskonto" hint="Leer lassen für das übliche Konto.">{(id) => <AccountPicker id={id} value={o.expense ?? ''} filter={(a) => a.kind === 'aufwand'} placeholder="übliches Aufwandskonto" onChange={(a: Account) => change({ expense: a.no })} />}</Field></>}
           </div></section>}
@@ -153,7 +155,7 @@ export function Umstieg() {
             {pv.errors > 0 && !pv.blocked && <label className="check-line"><input type="checkbox" checked={o.skip} onChange={(e) => setO((x: Json) => ({ ...x, skip: e.target.checked }))} /><span>{plural(pv.errors, 'fehlerhafte Zeile', 'fehlerhafte Zeilen')} auslassen<small>Besser ist es, sie im alten Programm zu korrigieren und die Datei neu zu exportieren.</small></span></label>}
           </section>
 
-          {pv.accounts.length > 0 && <section className="card"><h2>{plural(pv.accounts.length, 'neues Konto', 'neue Konten')}</h2><p className="soft">Diese Nummern gibt es hier noch nicht. Ich lege sie an, das Vorbild bestimmt ihren Platz in EÜR und BWA. Bitte prüfe es.</p>
+          {pv.accounts.length > 0 && <section className="card"><h2>{plural(pv.accounts.length, 'neues Konto', 'neue Konten')}</h2><p className="soft">Diese Nummern gibt es hier noch nicht. Ich lege sie an, das Vorbild bestimmt ihren Platz in {land.worte.ergebnis} und BWA. Bitte prüfe es.</p>
             <table className="list compact"><thead><tr><th>Konto</th><th>Bezeichnung</th><th>Verhält sich wie</th><th>Steuer</th><th className="r">Zeilen</th></tr></thead><tbody>{pv.accounts.map((a: Json) => { const set = (x: Json) => change({ accounts: { ...o.accounts, [a.no]: { name: a.name, like: a.like, auto: a.auto, ...o.accounts[a.no], ...x } } }); return <tr key={a.no} className="static"><td className="num"><b>{a.no}</b></td><td>{a.name}</td><td><AccountPicker aria-label={`Vorbild für Konto ${a.no}`} value={a.like} onChange={(x) => set({ like: x.no })} /></td><td><label className="inline-check"><input type="checkbox" checked={a.auto} onChange={(e) => set({ auto: e.target.checked })} />wie beim Vorbild</label></td><td className="r num">{a.count}</td></tr> })}</tbody></table></section>}
 
           {pv.sample.length > 0 && <section className="card"><h2>So kommt es an</h2>{sample}{pv.count > 12 && <p className="soft">und {pv.count - 12} weitere</p>}</section>}

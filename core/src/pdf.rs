@@ -1,7 +1,8 @@
 //! Kleiner PDF-Erzeuger mit den eingebauten Standardschriften. Maße in Punkt, Ursprung oben links.
 use crate::{
     datev,
-    money,
+    db::Company,
+    qrrechnung,
     reports::{Cell, Report},
 };
 
@@ -80,7 +81,10 @@ impl Pdf {
         p.push('\n');
     }
     pub fn text(&mut self, x: f64, y: f64, size: f64, f: Font, color: Rgb, s: &str) {
-        let hex: String = datev::encode(s).iter().map(|b| format!("{b:02X}")).collect();
+        // Die Standardschriften kennen nur westeuropäische Zeichen. „ć“ steht als „c“ da, nicht als Fragezeichen.
+        let known = |c: char| c == '?' || datev::encode(&c.to_string()) != b"?";
+        let s: String = s.chars().map(|c| if known(c) { c.to_string() } else { Some(crate::sepa::latin(&c.to_string(), false).0).filter(|t| !t.is_empty()).unwrap_or_else(|| "?".into()) }).collect();
+        let hex: String = datev::encode(&s).iter().map(|b| format!("{b:02X}")).collect();
         let n = match f { Font::Sans => 1, Font::Bold => 2, Font::Mono => 3, Font::Serif => 4 };
         self.out(format!("BT /F{n} {size} Tf {:.3} {:.3} {:.3} rg 1 0 0 1 {x:.2} {:.2} Tm <{hex}> Tj ET", color.0, color.1, color.2, H - y));
     }
@@ -162,11 +166,11 @@ fn fit(s: &str, max: f64, size: f64, f: Font) -> String {
 }
 
 /// Auswertung als mehrseitige Tabelle.
-pub fn report(company: &str, r: &Report) -> Vec<u8> {
+pub fn report(co: &Company, r: &Report) -> Vec<u8> {
     let mut p = Pdf::new();
     let (l, rgt) = (42.0, W - 42.0);
     let size = 8.6;
-    let show = |c: &Cell| match c { Cell::T(s) => s.clone(), Cell::M(v) => money::fmt(*v) };
+    let show = |c: &Cell| match c { Cell::T(s) => s.clone(), Cell::M(v) => co.land.zahl(*v) };
     // Zahlenspalten nach Inhalt, Textspalten teilen sich den Rest nach Bedarf
     let mut w: Vec<f64> = r.columns.iter().enumerate().map(|(i, c)| {
         let widest = r.rows.iter().filter(|x| x.kind != "head").filter_map(|x| x.cells.get(i)).map(|x| width(&show(x), size, Font::Bold)).fold(width(&c.label, 7.6, Font::Bold), f64::max);
@@ -181,7 +185,8 @@ pub fn report(company: &str, r: &Report) -> Vec<u8> {
         }
     }
     let head = |p: &mut Pdf| {
-        p.text(l, 46.0, 8.5, Font::Sans, GREY, company);
+        p.text(l, 46.0, 8.5, Font::Sans, GREY, &co.name);
+        p.right(rgt, 46.0, 8.5, Font::Sans, GREY, &format!("Beträge in {}", co.regeln().waehrung));
         p.text(l, 70.0, 16.0, Font::Bold, INK, &r.title);
         p.text(l, 86.0, 9.5, Font::Sans, GREY, &r.subtitle);
         let mut x = l;
@@ -262,29 +267,44 @@ pub struct Letter {
     pub stamp: String,
     /// Inhalt des GiroCodes neben den Summen
     pub qr: Option<String>,
+    /// Zahlteil der Schweizer QR-Rechnung am unteren Rand
+    pub zahlteil: Option<qrrechnung::QrRechnung>,
 }
 
 /// Geschäftsbrief für Rechnung, Angebot, Storno und Mahnung.
 pub fn letter(d: &Letter) -> Vec<u8> {
     let mut p = Pdf::new();
     let (l, r) = (62.0, W - 52.0);
-    let foot = |p: &mut Pdf| {
-        p.line(l, H - 74.0, r, H - 74.0, 0.5, (0.8, 0.84, 0.83));
+    // Über einem Zahlteil rückt die Fußzeile nach oben
+    let foot_at = |p: &mut Pdf, lift: f64| {
+        p.line(l, H - 74.0 - lift, r, H - 74.0 - lift, 0.5, (0.8, 0.84, 0.83));
         let col = (r - l) / 3.0;
         let a = [vec![d.name.clone(), d.street.clone(), d.place.clone()], d.contact.split('\n').chain(d.tax_line.split('\n')).map(String::from).collect(), d.bank_line.split('\n').map(String::from).collect()];
         for (i, lines) in a.iter().enumerate() {
             for (n, s) in lines.iter().filter(|s| !s.is_empty()).take(4).enumerate() {
-                p.text(l + col * i as f64, H - 60.0 + n as f64 * 10.0, 7.4, Font::Sans, GREY, &fit(s, col - 8.0, 7.4, Font::Sans));
+                p.text(l + col * i as f64, H - 60.0 - lift + n as f64 * 10.0, 7.4, Font::Sans, GREY, &fit(s, col - 8.0, 7.4, Font::Sans));
             }
         }
     };
+    let foot = |p: &mut Pdf| foot_at(p, 0.0);
     p.rect(0.0, 0.0, W, 5.0, ACCENT);
-    p.text(l, 58.0, 17.0, Font::Bold, ACCENT, &d.name);
+    // Ein langer Firmenname wird kleiner und bricht notfalls um, damit er auf dem Blatt bleibt
+    let name = |p: &mut Pdf| {
+        let size = (11..=17).rev().map(f64::from).find(|s| width(&d.name, *s, Font::Bold) <= r - l).unwrap_or(11.0);
+        let lines = wrap(&d.name, r - l, size, Font::Bold);
+        for (i, s) in lines.iter().enumerate() {
+            p.text(l, 58.0 + i as f64 * 14.0, size, Font::Bold, ACCENT, s);
+        }
+        (lines.len() - 1) as f64 * 14.0
+    };
+    let extra = name(&mut p);
     if !d.owner.is_empty() {
-        p.text(l, 73.0, 9.0, Font::Sans, GREY, &d.owner);
+        p.text(l, 73.0 + extra, 9.0, Font::Sans, GREY, &d.owner);
     }
-    p.text(l, 138.0, 7.0, Font::Sans, GREY, &format!("{} · {} · {}", d.name, d.street, d.place));
-    for (i, s) in d.to.iter().filter(|s| !s.is_empty()).enumerate() {
+    p.text(l, 138.0, 7.0, Font::Sans, GREY, &fit(&format!("{} · {} · {}", d.name, d.street, d.place), r - l, 7.0, Font::Sans));
+    // Die Anschrift endet vor den Angaben zur Rechnung, die bei 368 beginnen
+    let to: Vec<String> = d.to.iter().filter(|s| !s.is_empty()).flat_map(|s| wrap(s, 368.0 - l - 12.0, 10.5, Font::Sans)).collect();
+    for (i, s) in to.iter().enumerate() {
         p.text(l, 156.0 + i as f64 * 14.0, 10.5, Font::Sans, INK, s);
     }
     for (i, (k, v)) in d.facts.iter().enumerate() {
@@ -292,7 +312,8 @@ pub fn letter(d: &Letter) -> Vec<u8> {
         p.text(368.0, y, 9.0, Font::Sans, GREY, k);
         p.right(r, y, 9.0, Font::Sans, INK, v);
     }
-    let mut y = 262.0;
+    // Mit Zahlteil beginnt der Text höher. So passt eine kurze Rechnung auf eine Seite.
+    let mut y = f64::max(if d.zahlteil.is_some() { 232.0 } else { 262.0 }, 156.0 + to.len() as f64 * 14.0 + 6.0);
     p.text(l, y, 15.0, Font::Bold, INK, &d.title);
     if !d.stamp.is_empty() {
         p.right(r, y, 11.0, Font::Bold, (0.72, 0.28, 0.16), &d.stamp);
@@ -363,14 +384,63 @@ pub fn letter(d: &Letter) -> Vec<u8> {
     if code.is_some() {
         y = y.max(top + 70.0);
     }
-    p.paragraph(l, y + 18.0, r - l, 9.8, Font::Sans, INK, &d.outro);
-    foot(&mut p);
+    let end = p.paragraph(l, y + 18.0, r - l, 9.8, Font::Sans, INK, &d.outro);
+    match &d.zahlteil {
+        Some(q) => {
+            let lift = qrrechnung::HOEHE - 14.0;
+            // Passt der Zahlteil nicht mehr unter den Text, bekommt er eine eigene Seite
+            if end + 6.0 < H - 74.0 - lift {
+                foot_at(&mut p, lift);
+            } else {
+                foot(&mut p);
+                p.add_page();
+                let extra = name(&mut p);
+                p.text(l, 84.0 + extra, 11.0, Font::Sans, INK, &format!("Zahlteil zu: {}", d.title));
+            }
+            qrrechnung::zeichnen(&mut p, q);
+        }
+        None => foot(&mut p),
+    }
     p.finish()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Jeder Text im PDF mit Lage, Größe und rechtem Rand
+    fn texte(pdf: &[u8]) -> Vec<(f64, f64, f64, f64, String)> {
+        String::from_utf8_lossy(pdf).lines().filter(|z| z.starts_with("BT ")).map(|z| {
+            let w: Vec<&str> = z.split(' ').collect();
+            let hex = w[15].trim_matches(['<', '>']);
+            let s: String = (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap() as char).collect();
+            let (size, x, y) = (w[2].parse::<f64>().unwrap(), w[12].parse::<f64>().unwrap(), H - w[13].parse::<f64>().unwrap());
+            (x, y, size, x + width(&s, size, if w[1] == "/F2" { Font::Bold } else { Font::Sans }), s)
+        }).collect()
+    }
+
+    #[test]
+    fn lange_namen_bleiben_auf_dem_blatt() {
+        let brief = |name: &str, kunde: &str| letter(&Letter {
+            name: name.into(), owner: "Inhaberin".into(), street: "Prüfweg 2".into(), place: "8000 Musterdorf".into(),
+            to: vec![kunde.into(), "Weg 1".into(), "3000 Ort".into()], title: "Rechnung 7".into(), facts: vec![("Rechnungsnummer".into(), "7".into())], ..Letter::default()
+        });
+        // Übliche Namen stehen genau da, wo sie immer standen
+        let t = texte(&brief("Prüfwerk Moser", "Kundin AG"));
+        let wo = |t: &[(f64, f64, f64, f64, String)], s: &str| t.iter().find(|x| x.4 == s).map(|x| (x.0, x.1, x.2)).unwrap_or_else(|| panic!("{s} fehlt"));
+        assert_eq!([wo(&t, "Prüfwerk Moser"), wo(&t, "Inhaberin"), wo(&t, "Kundin AG"), wo(&t, "Rechnung 7")], [(62.0, 58.0, 17.0), (62.0, 73.0, 9.0), (62.0, 156.0, 10.5), (62.0, 262.0, 15.0)]);
+        let firma = "Prüfwerk für besonders lange Firmennamen mit Umlaut Äöü Moser Töchter";
+        for name in [firma.to_string(), format!("{firma} und Partner Gesellschaft für Beratung im Handwerk mbH")] {
+            let t = texte(&brief(&name, "Kundin mit einem ebenfalls sehr langen Namen für Sondermaschinen und Zubehör im Hochgebirge AG"));
+            for x in &t {
+                assert!(x.3 <= W - 51.0, "läuft aus dem Blatt: {x:?}");
+                assert!(!(x.0 < 100.0 && (150.0..162.0).contains(&x.1) && x.3 > 362.0), "überdeckt die Angaben rechts: {x:?}");
+            }
+            // Nichts fehlt: Der Kopf ergibt wieder den ganzen Namen
+            let kopf: Vec<&str> = t.iter().filter(|x| x.1 < 73.0 && x.4 != "Inhaberin").map(|x| x.4.as_str()).collect();
+            assert_eq!(kopf.join(" "), name);
+        }
+    }
 
     #[test]
     fn umbruch_und_breite() {

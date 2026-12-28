@@ -15,7 +15,7 @@ pub struct Stand {
     pub proof: &'static str,
 }
 
-pub const LIST: [Stand; 7] = [
+pub const LIST: [Stand; 8] = [
     Stand {
         id: "xrechnung",
         title: "XRechnung",
@@ -64,6 +64,13 @@ pub const LIST: [Stand; 7] = [
         title: "Erweiterung für Claude",
         open: "Die Erweiterung für Claude ist noch nicht mit der echten Claude-App geprüft. Klappt sie bei dir nicht, nimm den Weg von Hand.",
         needed: "Installieren in Claude auf Mac und Windows, ein Aufruf und ein weiterer nach einem Update von Buchhaltungspro.",
+        proof: "",
+    },
+    Stand {
+        id: "zahlung-ch",
+        title: "Zahlungsdatei für die Schweiz",
+        open: "Noch bei keiner Schweizer Bank getestet. Die Zahlungsdatei ist nicht amtlich geprüft. Ihr Aufbau folgt den Swiss Payment Standards 2026, das Schema dazu lag beim Bau nicht vor. Teste sie beim ersten Mal mit einer einzelnen kleinen Rechnung.",
+        needed: "Prüfung gegen das Schema pain.001.001.09.ch.03 und eine angenommene Testzahlung bei einer Schweizer Bank.",
         proof: "",
     },
 ];
