@@ -134,6 +134,7 @@ re!(COMPANY, r"(?i)\b(gmbh|ag|e\.\s?k\.|ug|kg|ohg|gbr|ltd\.?|limited|inc\.?|s\.?
 // Diese Zusätze stehen in Deutschland auch als Stockwerk oder Ortsteil auf Belegen und zählen deshalb nur in den Nachbarländern
 re!(COMPANY_ATCH, r"(?i)\b(og|e\.\s?u\.|gesmbh|ges\.\s?m\.\s?b\.\s?h\.?|sàrl|sagl)(?:\s|$|,|\)|·)");
 re!(PROZENT, r"\b(\d{1,2}(?:[,.]\d{1,2})?)\s?%");
+re!(KOMMA_WEG, r"(?:^|\s)(\d{1,4})[,.]? (\d{2})(?:\s|$)");
 re!(DAYS, r"(?i)(?:innerhalb(?:\s+von)?|innert|zahlungsziel:?|zahlbar\s+(?:in|binnen|innert))\s+(\d{1,2})\s+tag");
 
 /// Steuersätze in einer Zeile. Was mehr als eine Nachkommastelle hat, ist kein Steuersatz.
@@ -267,6 +268,11 @@ fn to_rows(lines: &[TextLine]) -> Vec<Row<'_>> {
             Row { page: g[0].page, text, segs }
         })
         .collect()
+}
+
+/// „8, 94“ und „2 41“: Auf Fotos geht das Komma manchmal verloren. Diese Beträge zählen nur in Steuerzeilen und nur, wenn der Satz auf den Cent passt.
+fn ohne_komma(row: &str) -> Vec<Cents> {
+    KOMMA_WEG.captures_iter(row).filter_map(|c| Some(c[1].parse::<Cents>().ok()? * 100 + c[2].parse::<Cents>().ok()?)).collect()
 }
 
 /// Auf Fotos ist der Prozentsatz oft unleserlich. Passen die Beträge der Steuerzeile auf den Cent zu genau einem Satz, steht er trotzdem fest.
@@ -565,9 +571,17 @@ pub fn extract(lines: &[TextLine], ctx: &Context) -> Extracted {
         for r in &rows {
             let l = r.text.to_lowercase();
             let am = amounts_in(&r.text);
-            let vals: Vec<Cents> = am.iter().map(|a| a.0).collect();
+            let mut vals: Vec<Cents> = am.iter().map(|a| a.0).collect();
             let printed = saetze_in(&l);
-            let Some(rate) = printed.iter().copied().find(|r| eigen(*r)).or_else(|| rate_from_amounts(land, &tag, &l, &vals, g)) else {
+            let mut satz = printed.iter().copied().find(|r| eigen(*r)).or_else(|| rate_from_amounts(land, &tag, &l, &vals, g));
+            if satz.is_none() {
+                let mehr = [vals.clone(), ohne_komma(&l)].concat();
+                satz = rate_from_amounts(land, &tag, &l, &mehr, g);
+                if satz.is_some() {
+                    vals = mehr;
+                }
+            }
+            let Some(rate) = satz else {
                 let known = ["mwst", "ust", "umsatzsteuer", "mehrwertsteuer", "vat", "tva"].iter().any(|w| l.contains(w));
                 let part = printed.iter().find(|r| known && **r != Satz::NULL).and_then(|r| fremder_teil(*r, &vals, g));
                 if let Some(p) = part.filter(|p| out.taxes.iter().all(|t| t.rate != p.rate)) {
@@ -766,6 +780,15 @@ mod tests {
         let bon = |a: &str, b: &str| extract(&page(&[(0.1, 0.5, "SUMME EUR 37,26"), (0.1, 0.6, a), (0.1, 0.62, b)]), &at);
         let x = bon("A  USt  Netto 8,94  1,79", "B  USt  Netto 24,12  2,41");
         assert_eq!((x.get("tax_rate"), x.get("tax_amount")), ("20+10", "420"));
+        // Genau so liest Windows den Beispielbon: Prozent und Komma fehlen
+        let windows = [
+            (0.202, 0.491, "SUMME EUR"), (0.702, 0.493, "37,26"), (0.201, 0.536, "Gegeben Bar"), (0.726, 0.538, "50,00"), (0.200, 0.563, "Rückgeld"), (0.726, 0.564, "12,74"),
+            (0.198, 0.602, "A 20,"), (0.308, 0.602, "USt"), (0.374, 0.602, "Netto 8, 94"), (0.738, 0.602, "1,79"),
+            (0.199, 0.629, "B 10,"), (0.307, 0.629, "USt"), (0.374, 0.629, "Netto 24,12"), (0.737, 0.629, "2 41"),
+        ];
+        let x = extract(&page(&windows), &at);
+        assert_eq!((x.gross(), x.get("tax_rate"), x.get("tax_amount")), (3726, "20+10", "420"));
+        assert_eq!(bon("A  USt  Netto 8, 94  1 50", "").get("tax_rate"), "0");
         // Die Nummer ist keine Steuerzeile, und ein unpassender Betrag bleibt offen
         assert_eq!(bon("USt-IdNr. 8,94  1,79", "").get("tax_rate"), "0");
         assert_eq!(bon("A  USt  Netto 8,94  1,50", "").get("tax_rate"), "0");
