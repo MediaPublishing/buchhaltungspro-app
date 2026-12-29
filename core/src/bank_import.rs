@@ -401,14 +401,16 @@ pub fn preview(c: &Connection, co: &Company, bytes: &[u8], mapping: Option<Mappi
     check_currency(&text, &t, &m, own)?;
     let (txs, bad) = if m.complete() { from_table(&t, &m) } else { (vec![], t.rows.len()) };
     // Die eigene IBAN steht oft in den Zeilen über der Tabelle
-    let head = text.lines().take(12).collect::<Vec<_>>().join(" ").replace(' ', "");
-    let bank = banks
-        .iter()
-        .find(|b| {
-            let i = b["iban"].as_str().unwrap_or("");
-            !i.is_empty() && head.contains(i)
-        })
-        .map(|b| b["id"].clone());
+    let mut head = text.lines().take(12).collect::<Vec<_>>().join(" ").replace(' ', "");
+    // Bei einer Umbuchung nennt die Datei auch die IBAN des anderen eigenen Kontos. In der Spalte der Gegenseite zählt sie nicht,
+    // außer dort steht in jeder Zeile dieselbe: Dann ist es die Spalte mit dem eigenen Konto.
+    let gegen: Vec<String> = m.iban.map(|i| t.rows.iter().filter_map(|r| r.get(i)).map(|x| x.replace(' ', "")).filter(|x| !x.is_empty()).collect()).unwrap_or_default();
+    if gegen.len() < 2 || gegen.iter().any(|x| *x != gegen[0]) {
+        for x in gegen.iter().take(12) {
+            head = head.replacen(x, "", 1);
+        }
+    }
+    let bank = banks.iter().filter_map(|b| Some((head.find(b["iban"].as_str().filter(|i| !i.is_empty())?)?, b["id"].clone()))).min_by_key(|x| x.0).map(|x| x.1);
     Ok(json!({ "format": "CSV", "bank_id": bank, "count": txs.len(), "unreadable": bad, "pending": 0, "sum": sum(&txs), "sample": show(&txs),
         "header": t.header, "rows": t.rows.iter().take(3).collect::<Vec<_>>(), "mapping": m, "complete": m.complete() }))
 }

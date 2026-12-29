@@ -1,6 +1,6 @@
 import { Check, CheckCheck, CreditCard, FileUp, Link2, ListChecks, Pencil, Plus, Search, Send, Undo2, Unplug } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { banking, errText, isTyping, useAction, useApp, useKeys, useLoad } from '../app'
+import { banking, errText, istBank, isTyping, useAction, useApp, useKeys, useLoad } from '../app'
 import { addDays, date, eur, iban, money, plural, today } from '../fmt'
 import { call, mod, toB64, type Json } from '../host'
 import { AccountPicker, Amount, Button, DateInput, Empty, Field, IconButton, Loading, Modal, MoneyInput, Page, rowProps, SearchInput, Segmented, Select, Tag, TaxSelect, TextInput } from '../ui'
@@ -87,6 +87,8 @@ export function Bank() {
   const { data: txs } = useLoad<Json[]>('tx.list', { bank_id: bank, filter, q })
   const [edit, setEdit] = useState<Json | true | null>(null)
   const [sel, setSel] = useState<number | null>(params?.id ?? null)
+  // Ab dem vierten Konto rücken die Karten zusammen und jeder Umsatz nennt sein Konto
+  const viele = (banks?.length ?? 0) > 3
   const reset = async (t: Json) => {
     const locked = company.locked_until && t.date <= company.locked_until
     const d = locked ? await ask({ title: 'Zuordnung lösen?', text: 'Die Buchung ist festgeschrieben. Sie wird mit einer Gegenbuchung storniert, danach ist die Zahlung wieder offen.', ok: 'Zuordnung lösen', danger: true, date: [today(), addDays(company.locked_until, 1)].sort().pop() }) : today()
@@ -96,13 +98,14 @@ export function Bank() {
     <Page title="Bank" actions={<>{kann('sepa') && <Button icon={<Send size={15} />} onClick={() => go('pay')}>Rechnungen bezahlen</Button>}<Button icon={<Plus size={15} />} onClick={() => setEdit(true)}>Konto anlegen</Button><Button kind="primary" icon={<FileUp size={15} />} onClick={() => openImport()}>Auszug importieren</Button></>}>
       {edit && <BankDialog bank={edit === true ? undefined : edit} onClose={() => setEdit(null)} />}
       {!banks ? <Loading error={error} /> : !banks.length ? <Empty icon={<CreditCard size={30} />} title="Noch kein Bankkonto" action={<Button kind="primary" onClick={() => setEdit(true)}>Konto anlegen</Button>}>Lege dein Geschäftskonto mit Anfangsbestand an. Danach importierst du Auszüge als CSV oder CAMT.053.</Empty> : <>
-        <div className="bank-cards">
+        {viele && <button type="button" className={`bank-sum ${bank ? '' : 'on'}`} onClick={() => setBank(0)} aria-pressed={!bank} title="Umsätze aller Konten zeigen"><span>{plural(banks.length, 'Konto', 'Konten')} zusammen</span><b className="num">{eur(banks.reduce((s, b) => s + b.balance, 0))}</b></button>}
+        <div className={`bank-cards ${viele ? 'viele' : ''}`}>
           {banks.map((b) => (
             <div key={b.id} className="bank-slot"><button type="button" className={`bank-card ${bank === b.id ? 'on' : ''}`} onClick={() => setBank(bank === b.id ? 0 : b.id)} aria-pressed={bank === b.id} title="Nur Umsätze dieses Kontos zeigen">
               <span>{b.name}<small>{iban(b.iban) || 'ohne IBAN'}</small></span><b className="num">{eur(b.balance)}</b><small>{b.last_date ? `Stand ${date(b.last_date)}` : 'noch kein Auszug'}{b.open ? ` · ${b.open} offen` : ''}</small>
             </button><IconButton label={`${b.name} bearbeiten`} onClick={() => setEdit(b)}><Pencil size={14} /></IconButton></div>
           ))}
-          <div className="bank-card muted"><span><Unplug size={16} /> Direkte Bankverbindung</span><Tag>noch nicht verbunden</Tag><small>Diese Version arbeitet mit importierten Auszügen.</small></div>
+          {!viele && <div className="bank-card muted"><span><Unplug size={16} /> Direkte Bankverbindung</span><Tag>noch nicht verbunden</Tag><small>Diese Version arbeitet mit importierten Auszügen.</small></div>}
         </div>
         <div className="filters">
           <SearchInput value={q} onChange={setQ} placeholder="Name, Zweck oder IBAN" />
@@ -112,7 +115,7 @@ export function Bank() {
           <table className="list"><thead><tr><th>Datum</th><th>Name und Zweck</th><th>Zuordnung</th><th className="r">Betrag</th></tr></thead>
             <tbody>{txs.map((t) => [
               <tr key={t.id} className={sel === t.id ? 'on' : ''} {...rowProps(() => (t.status === 'offen' ? go('tasks', { id: t.id }) : setSel(sel === t.id ? null : t.id)))}>
-                <td className="num">{date(t.date)}</td><td><b>{t.name || t.purpose}</b>{t.name && <small>{t.purpose}</small>}</td>
+                <td className="num">{date(t.date)}</td><td><b>{t.name || t.purpose}</b>{t.name && <small>{t.purpose}</small>}{viele && !bank && <small className="of-bank">{t.bank}</small>}</td>
                 <td>{t.status === 'offen' ? <Tag tone="amber">offen</Tag> : t.docs ? <Tag tone="green"><Link2 size={11} />{t.auto ? 'automatisch' : 'Beleg'}</Tag> : <Tag tone="grey">ohne Beleg</Tag>}</td><td className="r"><Amount c={t.amount} signed /></td>
               </tr>,
               sel === t.id && <tr key={`${t.id}x`} className="expand"><td /><td colSpan={3}><p>{t.reason || 'Zugeordnet'}</p><div className="row">
@@ -191,7 +194,7 @@ function Resolve({ tx, onDone }: { tx: Json; onDone: () => void }) {
         <div className="direct">
           {sg ? <ul className="reasons">{sg.reasons.map((r: string) => <li key={r}>{r}</li>)}</ul> : <p className="reasons">Für diese Zahlung habe ich noch keinen Vorschlag. Wähle ein Konto, ich merke es mir für das nächste Mal.</p>}
           <div className="grid2">
-            <Field label="Konto">{(id) => <AccountPicker id={id} value={acc} filter={(a) => !a.key.match(/^bank\d?$/)} onChange={(a) => { setAcc(a.no); setTax(a.auto || 'OHNE') }} />}</Field>
+            <Field label="Konto">{(id) => <AccountPicker id={id} value={acc} filter={(a) => !istBank(a)} onChange={(a) => { setAcc(a.no); setTax(a.auto || 'OHNE') }} />}</Field>
             <Field label="Steuer">{(id) => <TaxSelect id={id} value={tax} account={acc} side={tx.amount < 0 ? 'in' : 'out'} onChange={setTax} />}</Field>
             <Field wide label="Buchungstext">{(id) => <TextInput id={id} live value={text} placeholder={tx.name || tx.purpose} onCommit={setText} />}</Field>
           </div>

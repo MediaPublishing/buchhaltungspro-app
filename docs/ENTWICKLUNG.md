@@ -80,6 +80,14 @@ Maßgeblich ist das Leistungsdatum, ohne Angabe das Belegdatum. Konten verweisen
 - `core/src/sepa.rs` schreibt für Deutschland und Österreich die SEPA-Datei und für die Schweiz pain.001 nach Swiss Payment Standards 2026, nur Zahlungen in Franken im Inland.
 - `core/src/buchungsliste.rs` ersetzt in Österreich und der Schweiz den DATEV-Export: 19 Spalten, als XLSX oder CSV mit Semikolon in UTF-8 mit BOM.
 
+## Logo
+
+`core/src/logo.rs` liest PNG (`png`) und JPG (`zune-jpeg`) nach dem Inhalt, nicht nach der Endung. Dateigröße und Abmessungen prüft es vor dem Entpacken. Gespeichert wird nie die gewählte Datei, immer ein neu geschriebenes PNG mit höchstens 708 mal 300 Bildpunkten (60 mal 25 mm bei 300 dpi). So fallen Ort, Kamera und Farbprofil weg. Die Drehung aus den Bilddaten ist dann schon angewendet.
+
+Das Bild liegt seit Datenbankfassung 9 in der Tabelle `logos`, getrennt von `companies`. Wer Firmendaten für AI, MCP oder Rückmeldungen zusammenstellt, bekommt es dadurch nicht mit, `das_logo_geht_nirgends_hin` in `core/tests/ki.rs` prüft das. Mit der Firma löscht die Datenbank auch das Logo, eine Funktion zum Löschen einer Firma hat die App bisher nicht.
+
+`core/src/pdf.rs` setzt es oben rechts und bricht den Firmennamen daneben um. Ohne Logo bleibt jedes PDF wie in 0.5.0, darüber wachen die Prüfsummen in `core/tests/ohne_logo.rs`. Eine gestellte Rechnung ohne gespeichertes PDF zeichnet die App ohne Logo nach. Die Testbilder erzeugt `core/tests/daten/bilder.swift`. Zum Ansehen legt `PDF_ABLAGE=<Ordner> cargo test -p bp-core --test musterbelege` 25 Schreiben mit breitem, hohem und durchsichtigem Logo ab.
+
 ## Sicherung
 
 `core/src/vault.rs` packt Datenbank und Belege in eine verschlüsselte Datei und legt sie in jeden gewählten Ordner, zum Beispiel in iCloud Drive, Google Drive, Dropbox, OneDrive oder Nextcloud. Verschlüsselt wird vor dem Ablegen (Argon2id, XChaCha20-Poly1305). Der Zeitgeber in `src/main.rs` sichert alle 15 Minuten nach Änderungen und beim Beenden. Ob der Cloud-Dienst schon hochgeladen hat, sieht die App nicht. Prüfungen setzen `BP_HOME`, damit sie nie echte Cloud-Ordner berühren.
@@ -221,6 +229,8 @@ pruefung/lauf.sh update target/pruefung/update                # Link zu GitHub, 
 pruefung/lauf.sh unlesbar target/pruefung/unlesbar            # Texterkennung fällt aus, Beleg bleibt und wird später gelesen
 pruefung/lauf.sh land target/pruefung/land-at --fresh --region AT # Österreich, mit CH dasselbe für die Schweiz
 pruefung/lauf.sh demo-land target/pruefung/demo-at --fresh --region AT # Ein Monat mit der Demo-Firma, vom Beleg bis zur Steuer, ebenso mit CH
+pruefung/lauf.sh logo-bank target/pruefung/logo-bank --fresh --region DE # Logo setzen, ersetzen, entfernen, fünf Bankkonten mit Auszügen
+pruefung/bilder-logo-bank.sh target/pruefung/bilder-logo-bank # 8 Bilder: Logo, Rechnung, fünf und acht Bankkonten
 pruefung/bilder-land.sh target/pruefung/bilder-land           # 48 Bilder beider Länder, hell und dunkel, groß und schmal
 pruefung/ai.sh target/pruefung/ai                             # AI-Zugriff mit nachgestellter AI-App, ruft danach ki.sh auf
 pruefung/ki.sh target/pruefung/ki                             # Alle vier AI-Anbieter, gespielt von einem lokalen Dienst
@@ -238,7 +248,7 @@ Skripte laufen nur in der Entwicklungsfassung. Prüfbilder ohne `--data-dir` nut
 - Der Aufbau der DATEV-Datei ist mit Beschreibung und Musterdatei von DATEV verglichen (developer.datev.de, 25.12.2026), nicht mit dem DATEV-Prüfprogramm geprüft und nicht in einer Kanzlei importiert (`core/src/datev.rs`).
 - Kontonummern und Kennzahlen der Voranmeldung vor echtem Einsatz abgleichen (`core/src/chart.rs`, `core/src/reports.rs`).
 - Österreich und die Schweiz sind mit von Hand gerechneten Beispielen geprüft (`core/tests/laender.rs`, der Rechenweg steht im Test). Kein Steuerberater, kein Treuhänder und keine Behörde hat die Werte abgenommen, kein Formular wurde in FinanzOnline oder im ePortal der ESTV eingetragen.
-- Eigene Nummern ohne Vorbild im Kontenrahmen gibt es nur in Österreich: 4005, 4013 und 4055 für Erlöse, 2801 und 2802 für ein zweites und drittes Bankkonto.
+- Einige Nummern hat die App selbst vergeben, sie sind keine amtliche Vorgabe: in Österreich 4005, 4013 und 4055 für Erlöse und 2801 bis 2884 für das zweite und jedes weitere Bankkonto, in der Schweiz 1022 bis 1044 ab dem vierten Bankkonto. In Deutschland liegen weitere Bankkonten in den Bereichen für Bankguthaben: SKR03 1230 bis 1280, SKR04 1830 bis 1880, in Zehnerschritten. Die Tabelle steht je Land in `core/src/land/` (`banken`), das Sachkonto entsteht erst mit dem Bankkonto. Vergebene Nummern überspringt die App.
 - Das Schema für die Schweizer Zahlungsdatei (`pain.001.001.09.ch.03`) liegt nicht im Projekt. Die Datei ist deshalb nur gegen die Regeln in `core/tests/zahlungen.rs` geprüft, nicht gegen das Schema und nicht bei einer Bank.
 - Eine QR-Rechnung aus der App ist mit dem Leser der App (`rqrr`) und mit Vision von Apple zurückgelesen, aber noch nicht in einem echten E-Banking bezahlt worden.
 - Weicht der Leistungsmonat vom Rechnungsmonat ab, warnt die App. In die DATEV-Datei schreibt sie das Leistungsdatum nicht.

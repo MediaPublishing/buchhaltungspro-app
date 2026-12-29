@@ -21,8 +21,8 @@ Installation und erste Schritte: **[Anleitung](docs/ANLEITUNG.md)**
 
 - **Belege:** PDF oder Foto einlesen. Die Texterkennung läuft lokal, gelesene Stellen sind markiert.
 - **Buchungsvorschläge:** Konto, Steuerschlüssel und Begründung. Aus deinen Korrekturen lernt die App.
-- **Bank:** Auszüge als CSV oder CAMT.053 importieren, Zahlungen automatisch zuordnen, offene Fälle als Aufgabenliste.
-- **Rechnungen:** schreiben, wiederholen, mahnen, als PDF sichern.
+- **Bank:** Auszüge als CSV oder CAMT.053 importieren, Zahlungen automatisch zuordnen, offene Fälle als Aufgabenliste. Mehrere Konten je Firma.
+- **Rechnungen:** schreiben, wiederholen, mahnen, als PDF sichern, mit deinem Logo.
 - **Auswertungen:** Ergebnis, Summen und Salden, offene Posten, Werte für die Umsatzsteuer.
 - **Monatsende:** Checkliste, Festschreibung, Storno statt Löschen, Änderungsprotokoll, Export für die Kanzlei.
 - **Umstieg:** Kontakte, offene Posten, Buchungen und Anfangsbestände aus CSV oder Excel, auch als ZIP, mit Prüfung vorab und Rücknahme.

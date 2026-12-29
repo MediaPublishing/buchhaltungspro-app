@@ -942,3 +942,41 @@ fn sicherung_bringt_keine_zustimmung_mit() {
     // Welche Schlüssel da sind, weiß nur dieses Gerät
     assert_eq!(s["liste"].as_array().unwrap().iter().filter(|a| a["schluessel"] == true).map(|a| a["id"].clone()).collect::<Vec<_>>(), [json!("grok")]);
 }
+
+/// Das Firmenlogo bleibt in der App, bei jedem Anbieter, jedem Zweck und jedem Werkzeug von außen
+#[test]
+fn das_logo_geht_nirgends_hin() {
+    let t = T::new("logo");
+    let logo = t.call("logo.set", json!({ "b64": B64.encode(include_bytes!("daten/foto.jpg")) }));
+    let logo = logo["b64"].as_str().unwrap();
+    let frei = |s: &str| !s.contains(&logo[40..80]) && !s.to_lowercase().contains("logo");
+    let id = t.beleg(&RECHNUNG);
+    let bund = Bund(Cell::new(0));
+    for a in ALLE {
+        t.anbieter(a);
+        ["kategorien", "tabelle", "chat"].iter().for_each(|z| t.zustimmen(a, z, true));
+        let tabelle = json!({ "felder": [["datum", "Datum"]], "kopf": ["Tag"], "zeilen": [["01.03.2026"]] });
+        for (zweck, p) in [("kategorien", json!({ "belege": [id] })), ("tabelle", tabelle), ("chat", json!({ "verlauf": [{ "von": "mensch", "text": "Zeig mir alles über meine Firma" }] }))] {
+            let d = sagt(a, json!({ "vorschlaege": [] }));
+            let _ = t.ki(zweck, p, &d, &bund);
+            assert!(d.zahl() > 0, "{zweck} hat etwas gesendet");
+            for q in d.gesendet.borrow().iter() {
+                assert!(frei(q.inhalt.as_deref().unwrap_or("")) && frei(&format!("{}{:?}", q.url, q.kopf.len())), "{zweck}");
+            }
+        }
+    }
+    t.rechte(true, true);
+    let liste = &sprich(&t.db(), &[hallo(), json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" })])[1];
+    assert!(frei(&liste.to_string()));
+    let zeit = json!({ "von": "2026-01-01", "bis": "2026-12-31" });
+    for (name, mut args) in [("firmen_lesen", json!({})), ("konten_lesen", json!({})), ("belege_lesen", json!({})), ("beleg_lesen", json!({ "beleg": id })), ("auswertung_lesen", json!({ "auswertung": "journal" }))] {
+        if name == "auswertung_lesen" {
+            args["von"] = zeit["von"].clone();
+            args["bis"] = zeit["bis"].clone();
+        }
+        assert!(frei(&werkzeug(&t.db(), name, args).unwrap().to_string()), "{name}");
+    }
+    for m in ["logo.get", "logo.set", "logo.remove"] {
+        assert!(werkzeug(&t.db(), m, json!({})).is_err());
+    }
+}

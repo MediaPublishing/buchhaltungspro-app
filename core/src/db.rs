@@ -256,7 +256,12 @@ ALTER TABLE documents ADD COLUMN pay_ref TEXT NOT NULL DEFAULT '';
 ALTER TABLE transactions ADD COLUMN reference TEXT NOT NULL DEFAULT '';
 PRAGMA user_version = 8;
 "#;
-pub const VERSION: i64 = 8;
+/// Firmenlogo als sauberes PNG. Eine eigene Tabelle, damit das Bild nicht bei jeder Abfrage der Firma mitläuft. Es geht mit seiner Firma.
+const V9: &str = r#"
+CREATE TABLE logos(company_id INTEGER PRIMARY KEY REFERENCES companies(id) ON DELETE CASCADE, image BLOB NOT NULL, changed TEXT NOT NULL);
+PRAGMA user_version = 9;
+"#;
+pub const VERSION: i64 = 9;
 
 /// Öffnet die vorhandene Datenbank neben der laufenden App. Legt nichts an und baut nichts um, das macht nur die App selbst.
 pub fn attach(path: &Path) -> Res<Connection> {
@@ -289,7 +294,7 @@ fn migrate(c: &Connection) -> Res<()> {
     // Innerhalb einer Transaktion ließe sich das nicht mehr umschalten, siehe V7
     c.execute_batch("PRAGMA foreign_keys = OFF; BEGIN IMMEDIATE").map_err(e)?;
     let run = || -> Res<()> {
-        for (n, sql) in [(0, SCHEMA), (1, V2), (2, V3), (3, V4), (4, V5), (5, V6), (6, V7), (7, V8)] {
+        for (n, sql) in [(0, SCHEMA), (1, V2), (2, V3), (3, V4), (4, V5), (5, V6), (6, V7), (7, V8), (8, V9)] {
             if version(c)? <= n {
                 c.execute_batch(sql).map_err(e)?;
             }
@@ -677,4 +682,33 @@ pub fn params_of<'a>(p: &'a [&'a dyn ToSql]) -> &'a [&'a dyn ToSql] {
 
 pub fn norm(s: &str) -> String {
     s.to_lowercase().chars().filter(|c| c.is_alphanumeric()).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Auch Zwischenstände, die nie veröffentlicht wurden, kommen auf den heutigen Aufbau. Echte alte Dateien prüft recognition/tests.
+    #[test]
+    fn jede_fassung_bekommt_die_tabelle_fuer_logos() {
+        let dir = std::env::temp_dir().join(format!("bp-stufen-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let soll = objects(&open(None).unwrap()).unwrap();
+        for (n, bis) in [SCHEMA, V2, V3, V4, V5, V6, V7, V8].iter().scan(String::new(), |s, x| { s.push_str(x); Some(s.clone()) }).enumerate() {
+            let p = dir.join(format!("v{n}.sqlite"));
+            {
+                let c = Connection::open(&p).unwrap();
+                // Die Firma entsteht in der ersten Fassung und macht jeden Umbau mit
+                let (erst, rest) = bis.split_at(SCHEMA.len());
+                c.execute_batch(&format!("{erst} INSERT INTO companies(id, name, chart, created) VALUES(7, 'Probe', 'SKR04', '2026-01-01'); {rest}")).unwrap();
+                assert_eq!(version(&c).unwrap(), n as i64 + 1);
+            }
+            let c = open(Some(&p)).unwrap();
+            assert_eq!((version(&c).unwrap(), objects(&c).unwrap()), (VERSION, soll.clone()), "Fassung {}", n + 1);
+            assert_eq!((text(&c, "SELECT name FROM companies WHERE id=7", &[]).unwrap().as_str(), int(&c, "SELECT COUNT(*) FROM logos", &[]).unwrap()), ("Probe", 0));
+            exec(&c, "INSERT INTO logos(company_id, image, changed) VALUES(7, x'00', '')", &[]).unwrap();
+            assert!(exec(&c, "INSERT INTO logos(company_id, image, changed) VALUES(8, x'00', '')", &[]).is_err(), "kein Logo ohne Firma");
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 }

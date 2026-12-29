@@ -258,7 +258,7 @@ struct Info {
 
 impl Info {
     fn bank(&self) -> bool {
-        matches!(self.key.as_str(), "bank" | "bank2" | "bank3")
+        chart::ist_bank(&self.key)
     }
     fn money(&self) -> bool {
         self.bank() || matches!(self.key.as_str(), "kasse" | "transit" | "kreditkarte")
@@ -1444,7 +1444,7 @@ fn like(co: &Company, no: &str) -> &'static chart::Acc {
     let all = co.regeln().konten;
     all.iter()
         .filter(|a| a.form.is_empty() || a.form == co.form())
-        .filter(|a| !["forderungen", "verbindlichkeiten", "vortrag", "bank", "bank2", "bank3"].contains(&a.key))
+        .filter(|a| !["forderungen", "verbindlichkeiten", "vortrag"].contains(&a.key) && !chart::ist_bank(a.key))
         .min_by_key(|a| {
             let m = co.acc(a.key);
             let same = m.bytes().zip(no.bytes()).take_while(|(a, b)| a == b).count();

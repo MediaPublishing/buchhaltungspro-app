@@ -265,6 +265,8 @@ pub fn land_vorschau(c: &Connection, co: &Company, land: &str) -> Res<Value> {
     let neu = Land::von(land).ok_or("Dieses Land kennt die App nicht.")?;
     let (r, gruende) = (neu.regeln(), land_sperre(c, co)?);
     let sperre = (!gruende.is_empty()).then(|| format!("Das Land lässt sich nicht mehr ändern, in dieser Firma gibt es schon: {}. Konten, Steuerschlüssel und Währung passen dann nicht mehr. Lege für das andere Land eine neue Firma an.", gruende.join(", ")));
+    let (banken, platz) = (int(c, "SELECT COUNT(*) FROM bank_accounts WHERE company_id=?", params![co.id])?, matching::platz(neu, r.rahmen[0].0) as i64);
+    let sperre = sperre.or_else(|| (banken > platz).then(|| format!("Diese Firma hat {banken} Bankkonten, {} sind höchstens {platz} möglich. Lege für das andere Land eine neue Firma an.", r.ort)));
     let eigene = int(c, "SELECT COUNT(*) FROM accounts WHERE company_id=? AND custom=1", params![co.id])?;
     let regeln = int(c, "SELECT COUNT(*) FROM rules WHERE company_id=?", params![co.id])?;
     let mut weg = vec![];
@@ -292,7 +294,7 @@ pub fn land_wechseln(c: &Connection, co: &Company, land: &str) -> Res<()> {
         return Ok(());
     }
     let r = neu.regeln();
-    let banken = rows(c, "SELECT b.id, a.key FROM bank_accounts b JOIN accounts a ON a.company_id=b.company_id AND a.no=b.account WHERE b.company_id=?", params![co.id])?;
+    let banken = rows(c, "SELECT b.id, a.key FROM bank_accounts b JOIN accounts a ON a.company_id=b.company_id AND a.no=b.account WHERE b.company_id=? ORDER BY b.id", params![co.id])?;
     exec(c, "DELETE FROM rules WHERE company_id=?", params![co.id])?;
     exec(c, "DELETE FROM accounts WHERE company_id=?", params![co.id])?;
     // Die Rechtsform bleibt, wenn es sie dort auch gibt
@@ -305,7 +307,9 @@ pub fn land_wechseln(c: &Connection, co: &Company, land: &str) -> Res<()> {
     let co_neu = db::company(c, co.id)?;
     db::seed_accounts(c, &co_neu)?;
     for b in banken {
-        exec(c, "UPDATE bank_accounts SET account=? WHERE id=?", params![co_neu.acc(b["key"].as_str().unwrap_or("bank")), b["id"].as_i64()])?;
+        let key = b["key"].as_str().unwrap_or("bank");
+        let no = if matching::ERSTE_BANKEN.contains(&key) { co_neu.acc(key) } else { matching::weiteres_konto(c, &co_neu)? };
+        exec(c, "UPDATE bank_accounts SET account=? WHERE id=?", params![no, b["id"].as_i64()])?;
     }
     audit(c, co.id, "geändert", "firma", co.id, &format!("Land geändert: {} statt {}, Konten und Steuerstatus neu angelegt", r.name, co.regeln().name),
         json!([{ "field": "land", "from": co.land.id(), "to": r.id }, { "field": "chart", "from": co.chart, "to": r.rahmen[0].0 }, { "field": "waehrung", "from": co.regeln().waehrung, "to": r.waehrung }]))

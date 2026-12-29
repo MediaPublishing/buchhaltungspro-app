@@ -1,6 +1,6 @@
 import { Calculator, CircleAlert, Coins, Download, Plus } from 'lucide-react'
 import { useState } from 'react'
-import { useAction, useApp, useLoad } from '../app'
+import { istBank, useAction, useApp, useLoad } from '../app'
 import { date, eur, money, periodRange, rund, today } from '../fmt'
 import { call, type Json } from '../host'
 import { AccountPicker, Amount, Button, DateInput, Empty, Field, Loading, Modal, MoneyInput, Page, PeriodPicker, rowProps, Segmented, Tag, TaxSelect, TextInput } from '../ui'
@@ -24,7 +24,7 @@ function BookDialog({ onClose }: { onClose: () => void }) {
       <div className="grid2">
         <Field label="Datum">{(id) => <DateInput id={id} value={f.date} onCommit={(v) => set({ date: v })} />}</Field>
         <Field label="Betrag brutto">{(id) => <MoneyInput id={id} value={f.amount} onCommit={(v) => set({ amount: v })} />}</Field>
-        {own && <><Field label="Konto">{(id) => <AccountPicker id={id} value={f.account} filter={(a) => (f.kind === 'einnahme' ? a.kind === 'ertrag' : ['aufwand', 'aktiv'].includes(a.kind) && !a.key.match(/^(bank\d?|kasse)$/))} onChange={(a) => set({ account: a.no, tax: a.start || 'OHNE' })} />}</Field>
+        {own && <><Field label="Konto">{(id) => <AccountPicker id={id} value={f.account} filter={(a) => (f.kind === 'einnahme' ? a.kind === 'ertrag' : ['aufwand', 'aktiv'].includes(a.kind) && !istBank(a) && a.key !== 'kasse')} onChange={(a) => set({ account: a.no, tax: a.start || 'OHNE' })} />}</Field>
           <Field label="Steuer">{(id) => <TaxSelect id={id} account={f.account} side={f.kind === 'einnahme' ? 'out' : 'in'} value={f.tax} onChange={(v) => set({ tax: v })} />}</Field></>}
         <Field label="Text">{(id) => <TextInput id={id} live value={f.text} placeholder={TEXT[f.kind]} onCommit={(v) => set({ text: v })} />}</Field>
         <Field label="Belegnummer">{(id) => <TextInput id={id} live value={f.reference} onCommit={(v) => set({ reference: v })} />}</Field>

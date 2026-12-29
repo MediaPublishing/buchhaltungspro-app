@@ -96,7 +96,7 @@ h1 span { display: block; color: #c9b8f0; }
 /* Weitere Bereiche */
 .mehr { padding-block: clamp(64px, 9vw, 120px); } .mehr > p { max-width: 65ch; margin-top: 1em; line-height: 1.6; }
 .mehr h1 { color: var(--ink); }
-.faq section { max-width: 65ch; margin-top: 48px; } .faq h2 { font-size: 22px; margin-bottom: 12px; } .faq details { border-top: .5px solid var(--border-strong); } .faq summary { padding-block: 14px; font-weight: 600; color: var(--ink); cursor: pointer; } .faq details p { margin: 0; padding-bottom: 18px; line-height: 1.6; }
+.faq section { max-width: 65ch; margin-top: 48px; } .faq h2 { font-size: 22px; margin-bottom: 12px; } .faq details { border-top: .5px solid var(--border-strong); } .faq summary { padding-block: 14px; font-weight: 600; color: var(--ink); cursor: pointer; } .faq details p { margin: 0; padding-bottom: 18px; line-height: 1.6; } .faq details :is(ol, ul) { margin: 0; padding: 0 0 18px 24px; line-height: 1.6; } .faq details li + li { margin-top: 6px; }
 .mehr-kopf { display: grid; gap: 24px; } .mehr-kopf h2 { max-width: 18ch; }
 .reiter { display: flex; flex-wrap: wrap; gap: 6px; }
 .reiter button { min-height: 44px; padding: 0 16px; border: 0; border-radius: 999px; background: none; color: var(--text-secondary); font: 600 15px/1 Inter, sans-serif; cursor: pointer; }

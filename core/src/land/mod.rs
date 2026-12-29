@@ -153,6 +153,9 @@ pub struct Regeln {
     pub komma: char,
     /// Kontenrahmen: Kennung, wie sie bei der Firma steht, und Name. Der erste ist die Vorgabe.
     pub rahmen: &'static [(&'static str, &'static str)],
+    /// Nummern für das vierte und jedes weitere Bankkonto: Kontenrahmen, erste und letzte Nummer, Abstand.
+    /// Das Sachkonto entsteht erst mit dem Bankkonto, siehe matching::weiteres_konto.
+    pub banken: &'static [(&'static str, i64, i64, i64)],
     pub konten: &'static [Acc],
     /// Kontoschlüssel, die es im Land nicht als eigenes Konto gibt, und das Konto, das dafür dient
     pub ersatz: &'static [(&'static str, &'static str)],

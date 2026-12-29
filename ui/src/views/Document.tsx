@@ -1,6 +1,6 @@
 import { ArrowRight, Check, CircleAlert, Download, FileCheck2, FileText, Lightbulb, Minus, Plus, QrCode, RefreshCw, RotateCcw, Split as SplitIcon, Trash2, Undo2, ZoomIn, ZoomOut } from 'lucide-react'
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react'
-import { errText, useAction, useApp, type Account } from '../app'
+import { errText, istBank, useAction, useApp, type Account } from '../app'
 import { addDays, date, dateTime, eur, money, plural, satz, spalte, today } from '../fmt'
 import { call, reveal, saveFile, SHOW_FILE, type Json } from '../host'
 import { AccountPicker, Amount, Button, DateInput, Field, HelpButton, IconButton, Loading, MoneyInput, Segmented, Select, Tag, TaxSelect, TextInput, useIncoming } from '../ui'
@@ -239,7 +239,7 @@ export const DocForm = forwardRef<DocHandle, { doc: Json; onChange: (d: Json) =>
           <div className="positions">
             {pos.map((p, i) => (
               <div className="position" key={i}>
-                <AccountPicker value={p.account} disabled={!editable} onChange={(a) => pick(i, a)} filter={incoming ? (a) => ['aufwand', 'aktiv', 'eigen', 'passiv'].includes(a.kind) && !a.key.match(/^bank\d?$/) : (a) => a.kind === 'ertrag' || a.kind === 'passiv'} />
+                <AccountPicker value={p.account} disabled={!editable} onChange={(a) => pick(i, a)} filter={incoming ? (a) => ['aufwand', 'aktiv', 'eigen', 'passiv'].includes(a.kind) && !istBank(a) : (a) => a.kind === 'ertrag' || a.kind === 'passiv'} />
                 <TaxSelect value={p.tax} account={p.account} side={incoming ? 'in' : 'out'} disabled={!editable} onChange={(v) => change(i, { tax: v })} />
                 <MoneyInput aria-label="Betrag der Zeile" value={p.gross} disabled={!editable} onCommit={(v) => change(i, { gross: v })} />
                 {editable && pos.length > 1 && <IconButton label="Zeile entfernen" onClick={() => { const rest = pos.filter((_, n) => n !== i); rest[rest.length - 1] = { ...rest[rest.length - 1], gross: rest[rest.length - 1].gross + p.gross }; setPos(rest) }}><Minus size={15} /></IconButton>}

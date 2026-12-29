@@ -1,7 +1,7 @@
 //! Österreich. Werte aus reference/laender/oesterreich.md, Auswahl nach umfang.md.
 //!
 //! Die Kontonummern stammen aus dem Kontenrahmen, den das BMF 2009 im Handbuch SAF-T AT veröffentlicht hat. Die Kanzlei soll sie ansehen.
-//! Eigene Nummern der App sind 4005, 4013 und 4055 sowie 2801 und 2802 für ein zweites und drittes Bankkonto.
+//! Eigene Nummern der App sind 4005, 4013 und 4055 sowie 2801 bis 2884 für weitere Bankkonten.
 use super::{kalender, rechnung::{pruefen_at, Fall, Mahnung, Rechnung}, Bericht, Grenzen, Land, Regeln, Texte, Worte};
 use crate::{
     auswertung_at,
@@ -188,6 +188,7 @@ pub const REGELN: Regeln = Regeln {
     tausend: '.',
     komma: ',',
     rahmen: &[("EKR", "Einheitskontenrahmen, Auswahl für kleine Firmen")],
+    banken: &[("EKR", 2803, 2884, 1)],
     konten: KONTEN,
     ersatz: ERSATZ,
     steuer: STEUER,

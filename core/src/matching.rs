@@ -1,5 +1,6 @@
 //! Zahlungsabgleich: bewertet, welche offenen Belege zu einer Zahlung passen, und begründet es.
 use crate::{
+    chart,
     db::{self, audit, exec, int, norm, row, rows, Company, NewEntry, Res},
     documents,
     land::Land,
@@ -498,6 +499,43 @@ fn book_opening(c: &Connection, co: &Company, name: &str, account: &str, opening
     Ok(())
 }
 
+/// Diese drei Bankkonten stehen in jedem Kontenrahmen.
+pub const ERSTE_BANKEN: [&str; 3] = ["bank", "bank2", "bank3"];
+
+/// Nummern für weitere Bankkonten im Kontenrahmen
+fn weitere_nummern(land: Land, rahmen: &str) -> impl Iterator<Item = i64> {
+    let (von, bis, schritt) = land.regeln().banken.iter().find(|b| b.0 == rahmen).map_or((1, 0, 1), |b| (b.1, b.2, b.3));
+    (von..=bis).step_by(schritt as usize)
+}
+
+/// So viele Bankkonten haben im Kontenrahmen Platz.
+pub fn platz(land: Land, rahmen: &str) -> usize {
+    ERSTE_BANKEN.len() + weitere_nummern(land, rahmen).count()
+}
+
+/// Legt das Sachkonto für ein weiteres Bankkonto an und liefert seine Nummer. Vergebene Nummern bleiben, was sie sind.
+pub fn weiteres_konto(c: &Connection, co: &Company) -> Res<String> {
+    let mut fremd = 0;
+    for no in weitere_nummern(co.land, &co.chart) {
+        if let Some(a) = row(c, "SELECT key FROM accounts WHERE company_id=? AND no=?", params![co.id, no.to_string()])? {
+            fremd += !chart::ist_bank(a["key"].as_str().unwrap_or("")) as i64;
+            continue;
+        }
+        let mut n = ERSTE_BANKEN.len() + 1;
+        while int(c, "SELECT COUNT(*) FROM accounts WHERE company_id=? AND key=?", params![co.id, format!("bank{n}")])? > 0 {
+            n += 1;
+        }
+        exec(c, "INSERT INTO accounts(company_id, no, name, kind, key) VALUES(?,?,?,'aktiv',?)", params![co.id, no.to_string(), format!("Bank {n}"), format!("bank{n}")])?;
+        return Ok(no.to_string());
+    }
+    let belegt = match fremd {
+        0 => String::new(),
+        1 => " Eine der Nummern dafür benutzt du schon für ein anderes Konto.".into(),
+        n => format!(" {n} der Nummern dafür benutzt du schon für andere Konten."),
+    };
+    Err(format!("Mehr Bankkonten passen nicht in diese Firma. Im Kontenrahmen {} sind höchstens {} möglich.{belegt}", co.chart, platz(co.land, &co.chart)))
+}
+
 pub fn save_bank(c: &Connection, co: &Company, p: &Value) -> Res<i64> {
     let name = p["name"].as_str().unwrap_or("").trim();
     if name.is_empty() {
@@ -532,14 +570,17 @@ pub fn save_bank(c: &Connection, co: &Company, p: &Value) -> Res<i64> {
         return Ok(id);
     }
     let mut account = None;
-    for k in ["bank", "bank2", "bank3"] {
+    for k in ERSTE_BANKEN {
         let a = co.acc(k);
         if int(c, "SELECT COUNT(*) FROM bank_accounts WHERE company_id=? AND account=?", params![co.id, a])? == 0 {
             account = Some(a);
             break;
         }
     }
-    let account = account.ok_or("In dieser Version sind höchstens drei Bankkonten je Firma möglich.")?;
+    let account = match account {
+        Some(a) => a,
+        None => weiteres_konto(c, co)?,
+    };
     let opening = p["opening"].as_i64().unwrap_or(0);
     let date = p["opening_date"].as_str().filter(|d| db::valid_date(d)).map(String::from).unwrap_or_else(|| format!("{}-01-01", &db::today()[..4]));
     exec(

@@ -3,7 +3,7 @@
 use crate::{
     bank_import, buchungsliste, cash, closing, datev, db::{self, params_of, Company, Res}, demo, demo_dach, documents, einvoice,
     extract::Recognizer,
-    girocode, inbox, invoices, ki, land::Land, matching, mcp, pdf, planning, posting::Split, recurring, reports, sepa, umstieg, vault, vorschlag, workspace as ws,
+    girocode, inbox, invoices, ki, land::Land, logo, matching, mcp, pdf, planning, posting::Split, recurring, reports, sepa, umstieg, vault, vorschlag, workspace as ws,
 };
 use base64::{engine::general_purpose::STANDARD as B64, Engine};
 use rusqlite::Connection;
@@ -282,6 +282,11 @@ impl App {
                 return self.import(p["company"].as_i64().unwrap_or(0), &name, &std::fs::read(f).map_err(|_| format!("„{name}“ ist nicht lesbar."))?, None);
             }
             "umstieg.import" => return self.takeover(p),
+            // Das Bild ist geprüft und umgerechnet, bevor die Datenbank gesperrt wird. So hält auch ein großes Foto nichts auf.
+            "logo.set" => {
+                let b = logo::lesen(&bytes(p)?)?;
+                return self.with(|c| logo::setzen(c, &db::company(c, p["company"].as_i64().unwrap_or(0))?, &b));
+            }
             "vault.status" => return Ok(self.dir.as_deref().map(vault::status).unwrap_or(json!({ "active": false }))),
             // Prüfungen setzen BP_HOME, damit sie nie die echten Cloud-Ordner berühren
             "vault.detect" => return Ok(json!(std::env::var_os("BP_HOME").map(PathBuf::from).or_else(std::env::home_dir).map(|h| vault::detect(&h)).unwrap_or_default())),
@@ -341,6 +346,8 @@ impl App {
             "land.vorschau" => ws::land_vorschau(c, co, st(p, "land"))?,
             "land.wechseln" => { ws::land_wechseln(c, co, st(p, "land"))?; Value::Null }
             "company.update" => { ws::update_company(c, co.id, p)?; Value::Null }
+            "logo.get" => logo::zeigen(c, co)?,
+            "logo.remove" => { logo::entfernen(c, co)?; Value::Null }
             "counts" => ws::counts(c, co)?,
             "dashboard" => ws::dashboard(c, co, st(p, "month"))?,
             "tasks" => ws::tasks(c, co)?,

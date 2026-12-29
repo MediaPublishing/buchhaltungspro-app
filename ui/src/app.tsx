@@ -34,6 +34,8 @@ export interface Land extends Geld {
     kasse_leer: string; kasse_fuss: string; ruecklage: [string, string]; anlagen_fuss: string; nutzungsdauer: string; gewinn: [string, string]
   }
 }
+/** Bankkonten bucht der Kontoauszug, deshalb stehen sie nicht zur Wahl. Siehe `ist_bank` im Rechenkern. */
+export const istBank = (a: { key: string }) => /^bank\d*$/.test(a.key)
 /** Gibt es diese Funktion im Land? Dieselbe Liste sperrt auch der Rechenkern. */
 export const kannLand = (l: Land, funktion: string) => l.funktionen.includes(funktion)
 /** So nennen Banken im Land ihren Zugang im Netz */

@@ -566,6 +566,7 @@ impl EInvoice {
             stamp: self.format_name().into(),
             qr: None,
             zahlteil: None,
+            logo: None,
         })
     }
 }

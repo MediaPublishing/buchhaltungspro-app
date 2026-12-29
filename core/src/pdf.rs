@@ -2,6 +2,7 @@
 use crate::{
     datev,
     db::Company,
+    logo::{self, Bild},
     qrrechnung,
     reports::{Cell, Report},
 };
@@ -58,6 +59,8 @@ pub fn width(s: &str, size: f64, f: Font) -> f64 {
 #[derive(Default)]
 pub struct Pdf {
     pages: Vec<String>,
+    /// Bilder mit der Seite, auf der sie stehen. Ohne Bild sieht die Datei Byte für Byte so aus wie vor dieser Funktion.
+    bilder: Vec<(usize, Bild)>,
 }
 
 pub type Rgb = (f64, f64, f64);
@@ -67,7 +70,7 @@ pub const ACCENT: Rgb = (0.05, 0.36, 0.34);
 
 impl Pdf {
     pub fn new() -> Self {
-        Pdf { pages: vec![String::new()] }
+        Pdf { pages: vec![String::new()], bilder: vec![] }
     }
     pub fn add_page(&mut self) {
         self.pages.push(String::new());
@@ -97,6 +100,12 @@ impl Pdf {
     pub fn rect(&mut self, x: f64, y: f64, w: f64, h: f64, c: Rgb) {
         self.out(format!("{:.3} {:.3} {:.3} rg {x:.2} {:.2} {w:.2} {h:.2} re f", c.0, c.1, c.2, H - y - h));
     }
+    /// Bild auf die aktuelle Seite, linke obere Ecke und Größe in Punkt
+    pub fn bild(&mut self, x: f64, y: f64, w: f64, h: f64, b: &Bild) {
+        self.bilder.push((self.pages.len() - 1, b.clone()));
+        let n = self.bilder.len();
+        self.out(format!("q {w:.2} 0 0 {h:.2} {x:.2} {:.2} cm /Im{n} Do Q", H - y - h));
+    }
     /// Umbruch nach Wörtern, liefert die nächste freie Höhe.
     #[allow(clippy::too_many_arguments)]
     pub fn paragraph(&mut self, x: f64, mut y: f64, max: f64, size: f64, f: Font, c: Rgb, s: &str) -> f64 {
@@ -114,10 +123,19 @@ impl Pdf {
         for name in ["Helvetica", "Helvetica-Bold", "Courier", "Times-Roman"] {
             objs.push(format!("<< /Type /Font /Subtype /Type1 /BaseFont /{name} /Encoding /WinAnsiEncoding >>").into_bytes());
         }
+        // Bilder stehen hinter den Seiten, damit deren Nummern gleich bleiben
+        let (mut anhang, mut verweise) = (vec![], vec![String::new(); n]);
+        for (i, (seite, b)) in self.bilder.iter().enumerate() {
+            let nr = 7 + n * 2 + anhang.len();
+            verweise[*seite].push_str(&format!("/Im{} {nr} 0 R ", i + 1));
+            anhang.extend(bild_objekte(b, nr));
+        }
         for (i, p) in self.pages.iter().enumerate() {
-            objs.push(format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {W} {H}] /Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R /F4 6 0 R >> >> /Contents {} 0 R >>", 8 + i * 2).into_bytes());
+            let bilder = if verweise[i].is_empty() { String::new() } else { format!(" /XObject << {}>>", verweise[i]) };
+            objs.push(format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {W} {H}] /Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R /F4 6 0 R >>{bilder} >> /Contents {} 0 R >>", 8 + i * 2).into_bytes());
             objs.push(format!("<< /Length {} >>\nstream\n{p}endstream", p.len()).into_bytes());
         }
+        objs.extend(anhang);
         let mut out = b"%PDF-1.4\n%\xE2\xE3\xCF\xD3\n".to_vec();
         let mut offs = vec![];
         for (i, o) in objs.iter().enumerate() {
@@ -134,6 +152,61 @@ impl Pdf {
         out.extend(format!("trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n", objs.len() + 1).bytes());
         out
     }
+}
+
+/// Ein Bild als PDF-Objekte ab der Nummer `nr`: die Farben und, wenn etwas durchsichtig ist, die Deckkraft als zweites Bild.
+fn bild_objekte(b: &Bild, nr: usize) -> Vec<Vec<u8>> {
+    let teil = |farben: usize, art, raum: &str, daten: &[u8], mehr: &str| {
+        // PDF liest die gepackten Zeilen eines PNG unverändert
+        let z = logo::zeilen(b.breite, b.hoehe, art, daten);
+        let w = b.breite;
+        let mut o = format!("<< /Type /XObject /Subtype /Image /Width {w} /Height {} /ColorSpace /{raum} /BitsPerComponent 8 /Filter /FlateDecode /DecodeParms << /Predictor 15 /Colors {farben} /BitsPerComponent 8 /Columns {w} >>{mehr} /Length {} >>\nstream\n", b.hoehe, z.len()).into_bytes();
+        o.extend(z);
+        o.extend(b"\nendstream");
+        o
+    };
+    let farbe: Vec<u8> = b.rgba.chunks_exact(4).flat_map(|p| [p[0], p[1], p[2]]).collect();
+    let deckkraft: Vec<u8> = b.rgba.chunks_exact(4).map(|p| p[3]).collect();
+    if deckkraft.iter().all(|a| *a == 255) {
+        return vec![teil(3, png::ColorType::Rgb, "DeviceRGB", &farbe, "")];
+    }
+    vec![teil(3, png::ColorType::Rgb, "DeviceRGB", &farbe, &format!(" /SMask {} 0 R", nr + 1)), teil(1, png::ColorType::Grayscale, "DeviceGray", &deckkraft, "")]
+}
+
+/// Umbruch wie `wrap`, trennt aber auch ein einzelnes Wort, das allein zu breit ist.
+fn wrap_eng(s: &str, max: f64, size: f64, f: Font) -> Vec<String> {
+    let mut out = vec![];
+    for l in wrap(s, max, size, f) {
+        let mut cur = String::new();
+        for z in l.chars() {
+            if !cur.is_empty() && width(&format!("{cur}{z}"), size, f) > max {
+                out.push(std::mem::take(&mut cur));
+            }
+            cur.push(z);
+        }
+        out.push(cur);
+    }
+    out
+}
+
+/// Firmenname und Inhaber links neben einem Logo
+struct Kopf {
+    size: f64,
+    abstand: f64,
+    name: Vec<String>,
+    inhaber: Vec<String>,
+}
+
+/// Der Name wird erst kleiner, dann bricht er um. Beides endet über der Absenderzeile, sonst gibt es kein Ergebnis.
+fn kopf_neben_logo(name: &str, owner: &str, max: f64) -> Option<Kopf> {
+    let inhaber = if owner.is_empty() { vec![] } else { wrap_eng(owner, max, 9.0, Font::Sans) };
+    let unten = if owner.is_empty() { 0.0 } else { 15.0 + (inhaber.len() - 1) as f64 * 11.0 };
+    (7..=17).rev().map(f64::from).find_map(|size| {
+        let zeilen = wrap_eng(name, max, size, Font::Bold);
+        let abstand = if size < 11.0 { size * 1.27 } else { 14.0 };
+        let passt = (size <= 11.0 || zeilen.len() == 1) && 58.0 + (zeilen.len() - 1) as f64 * abstand + unten <= 124.0;
+        passt.then(|| Kopf { size, abstand, name: zeilen, inhaber: inhaber.clone() })
+    })
 }
 
 pub fn wrap(s: &str, max: f64, size: f64, f: Font) -> Vec<String> {
@@ -239,7 +312,7 @@ pub fn report(co: &Company, r: &Report) -> Vec<u8> {
 fn footer(p: &mut Pdf, text: &str) {
     let n = p.page_count();
     for (i, page) in p.pages.iter_mut().enumerate() {
-        let mut one = Pdf { pages: vec![std::mem::take(page)] };
+        let mut one = Pdf { pages: vec![std::mem::take(page)], bilder: vec![] };
         one.text(42.0, H - 30.0, 7.4, Font::Sans, GREY, text);
         one.right(W - 42.0, H - 30.0, 7.4, Font::Sans, GREY, &format!("Seite {} von {n}", i + 1));
         *page = one.pages.remove(0);
@@ -269,6 +342,8 @@ pub struct Letter {
     pub qr: Option<String>,
     /// Zahlteil der Schweizer QR-Rechnung am unteren Rand
     pub zahlteil: Option<qrrechnung::QrRechnung>,
+    /// Firmenlogo oben rechts auf der ersten Seite
+    pub logo: Option<Bild>,
 }
 
 /// Geschäftsbrief für Rechnung, Angebot, Storno und Mahnung.
@@ -297,9 +372,23 @@ pub fn letter(d: &Letter) -> Vec<u8> {
         }
         (lines.len() - 1) as f64 * 14.0
     };
-    let extra = name(&mut p);
-    if !d.owner.is_empty() {
-        p.text(l, 73.0 + extra, 9.0, Font::Sans, GREY, &d.owner);
+    // Das Logo steht rechtsbündig in seinem festen Bereich, der über der Absenderzeile endet. Name und Inhaber bekommen die Breite links davon.
+    // Ist der Name selbst dafür zu lang, bleibt das Logo weg. Der Name ist Pflicht, das Logo nicht.
+    let mit_logo = d.logo.as_ref().and_then(|b| kopf_neben_logo(&d.name, &d.owner, r - l - b.mass().0 - 14.0).map(|k| (b, k)));
+    if let Some((b, k)) = mit_logo {
+        let (bw, bh) = b.mass();
+        p.bild(r - bw, 56.0 - bh / 2.0, bw, bh, b);
+        for (i, s) in k.name.iter().enumerate() {
+            p.text(l, 58.0 + i as f64 * k.abstand, k.size, Font::Bold, ACCENT, s);
+        }
+        for (i, s) in k.inhaber.iter().enumerate() {
+            p.text(l, 73.0 + (k.name.len() - 1) as f64 * k.abstand + i as f64 * 11.0, 9.0, Font::Sans, GREY, s);
+        }
+    } else {
+        let extra = name(&mut p);
+        if !d.owner.is_empty() {
+            p.text(l, 73.0 + extra, 9.0, Font::Sans, GREY, &d.owner);
+        }
     }
     p.text(l, 138.0, 7.0, Font::Sans, GREY, &fit(&format!("{} · {} · {}", d.name, d.street, d.place), r - l, 7.0, Font::Sans));
     // Die Anschrift endet vor den Angaben zur Rechnung, die bei 368 beginnen

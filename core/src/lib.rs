@@ -21,6 +21,7 @@ pub mod inbox;
 pub mod invoices;
 pub mod ki;
 pub mod land;
+pub mod logo;
 pub mod matching;
 pub mod mcp;
 pub mod money;

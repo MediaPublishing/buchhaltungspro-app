@@ -127,6 +127,11 @@ input.bad, .money-input.bad input { border-color: var(--red); } ::placeholder { 
 /* Kleines Fenster: Bereiche rücken zusammen, damit der nächste Schritt sichtbar bleibt */
 @media (max-height: 940px) { aside nav button { padding-top: 4px; padding-bottom: 4px; } aside hr { margin: 4px 10px; } aside .find { margin-bottom: 4px; } .next-step { margin: 6px 0 2px; padding: 7px 10px; gap: 4px; } }
 .bank-slot { position: relative; display: grid; } .bank-slot > .icon-btn { position: absolute; top: 8px; right: 8px; }
+/* Ab vier Bankkonten: Summe oben, darunter kleinere Karten im Raster */
+.bank-sum { display: flex; align-items: baseline; gap: 12px; padding: 4px 2px; margin-bottom: 8px; border-radius: 6px; color: var(--soft); } .bank-sum b { font-size: 19px; letter-spacing: -.02em; color: var(--text); } .bank-sum:not(.on):hover b { color: var(--accent); }
+.bank-cards.viele { display: grid; grid-template-columns: repeat(auto-fill, minmax(212px, 1fr)); gap: 9px; } .viele .bank-card { min-width: 0; padding: 9px 12px; gap: 2px; } .viele .bank-card > span { max-width: 100%; padding-right: 26px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .viele .bank-card > span small { overflow: hidden; text-overflow: ellipsis; font-size: 11.5px; } .viele .bank-card > b { font-size: 17px; } .viele .bank-slot > .icon-btn { top: 5px; right: 5px; } .of-bank { color: var(--accent) !important; }
+/* Logo: weißes Papier wie auf der Rechnung, auch im dunklen Modus. So fällt ein weißes Logo auf durchsichtigem Grund sofort auf. */
+.logo-preview { display: flex; justify-content: flex-end; align-items: center; min-height: 106px; padding: 14px 18px; margin-bottom: 9px; background: #fff; border-radius: 8px; border-top: 5px solid #0d5c57; box-shadow: 0 0 0 1px var(--line); } .logo-preview img { display: block; max-width: 100%; height: auto; } .logo-card .row > small { margin-left: 4px; }
 /* Windows hat eine eigene Titelleiste, die Seitenleiste braucht oben keinen Platz für Fensterknöpfe */
 :root[data-os='windows'] .drag { height: 12px; } :root[data-os='windows'] * { scrollbar-width: thin; scrollbar-color: var(--edge) transparent; } :root[data-os='windows'] aside { scrollbar-width: none; }
 

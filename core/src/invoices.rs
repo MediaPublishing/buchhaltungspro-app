@@ -6,7 +6,7 @@ use crate::{
     extract::Recognizer,
     girocode,
     land::rechnung::{Angaben, Fall, Pruefung},
-    matching,
+    logo, matching,
     money::{self, Cents, Satz},
     pdf::{self, Letter},
     posting::{self, Posting, Side, Split},
@@ -222,6 +222,7 @@ fn letter_base(c: &Connection, co: &Company, contact: Option<i64>) -> Res<Letter
         stamp: String::new(),
         qr: None,
         zahlteil: None,
+        logo: None,
     })
 }
 
@@ -240,7 +241,8 @@ fn payment_part(c: &Connection, co: &Company, l: &mut Letter, contact: Option<i6
     Ok(vec![])
 }
 
-pub fn render(c: &Connection, co: &Company, id: i64) -> Res<Vec<u8>> {
+/// Zeichnet Rechnung, Angebot oder Stornorechnung. Das Logo kommt nur dazu, solange das Dokument neu entsteht.
+fn render(c: &Connection, co: &Company, id: i64, mit_logo: bool) -> Res<Vec<u8>> {
     let v = row(c, "SELECT * FROM invoices WHERE id=? AND company_id=?", params![id, co.id])?.ok_or("Rechnung nicht gefunden.")?;
     let s = |k: &str| v[k].as_str().unwrap_or("").to_string();
     let items: Vec<Item> = serde_json::from_value(v["items"].clone()).unwrap_or_default();
@@ -290,6 +292,9 @@ pub fn render(c: &Connection, co: &Company, id: i64) -> Res<Vec<u8>> {
         }
     }
     l.outro = notes.into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join("\n\n");
+    if mit_logo {
+        l.logo = logo::bild(c, co.id)?;
+    }
     Ok(pdf::letter(&l))
 }
 
@@ -299,13 +304,14 @@ pub fn pdf_bytes(c: &Connection, co: &Company, id: i64) -> Res<Vec<u8>> {
     let stored = c.query_row("SELECT f.bytes FROM invoices i JOIN files f ON f.id=i.file_id WHERE i.id=? AND i.company_id=?", params![id, co.id], |r| r.get(0)).optional().map_err(db::e)?;
     match stored {
         Some(b) => Ok(b),
-        None => render(c, co, id),
+        // Ein altes gestelltes Dokument ohne abgelegtes PDF hatte kein Logo und bekommt auch jetzt keins
+        None => render(c, co, id, text(c, "SELECT status FROM invoices WHERE id=?", params![id])? == "entwurf"),
     }
 }
 
 /// Legt das PDF eines fertigen Dokuments unveränderlich ab.
 fn freeze(c: &Connection, co: &Company, rec: &dyn Recognizer, id: i64, number: &str) -> Res<(i64, String)> {
-    let bytes = render(c, co, id)?;
+    let bytes = render(c, co, id, true)?;
     let an = rec.analyze(&bytes, "application/pdf")?;
     let file = documents::store_file(c, co, &format!("{number}.pdf"), "application/pdf", &bytes, &an)?;
     exec(c, "UPDATE invoices SET file_id=? WHERE id=?", params![file, id])?;
@@ -584,6 +590,7 @@ pub fn dun(c: &Connection, co: &Company, id: i64, extra: &Extra) -> Res<(String,
     if total != open {
         l.sums.push(("Zu zahlen".into(), co.geld(total), true));
     }
+    l.logo = logo::bild(c, co.id)?;
     let missing = payment_part(c, co, &mut l, v["contact_id"].as_i64(), total, &number)?;
     l.outro = "Falls sich Ihre Zahlung mit diesem Schreiben überschnitten hat, betrachten Sie es bitte als erledigt.".into();
     exec(c, "UPDATE invoices SET dunning_level=?, dunning_date=? WHERE id=?", params![(level + 1).min(3) as i64, today, id])?;

@@ -26,6 +26,8 @@ wait
 run land "$1/land-at" "$1/land-at.log" --fresh --region AT &
 run land "$1/land-ch" "$1/land-ch.log" --fresh --region CH &
 wait
+# Logo setzen, ersetzen, entfernen und fünf Bankkonten mit ihren Auszügen
+run logo-bank "$1/logo-bank" "$1/logo-bank.log" --fresh --region DE
 # Mit den Demo-Firmen beider Länder einmal durch den Monat, vom Beleg bis zur Steuerauswertung
 run demo-land "$1/demo-at" "$1/demo-at.log" --fresh --region AT &
 run demo-land "$1/demo-ch" "$1/demo-ch.log" --fresh --region CH &
@@ -41,7 +43,7 @@ more=""
 if [ "$(uname)" = Darwin ]; then more=update-echt; bash pruefung/update-echt.sh "$1/update-echt" > "$1/update-echt.log" 2>&1; grep -E "FEHLER|ENDE" "$1/update-echt.log" | sed "s/^/update-echt: /"; fi
 wait
 bad=0
-for s in kernablauf neustart rest nachpruefung onboarding befunde steuerstatus zugang funktionen rueckmeldung umstieg umstieg-mehrere hilfe update unlesbar land-at land-ch demo-at demo-ch ai abo update-frage $more; do
+for s in kernablauf neustart rest nachpruefung onboarding befunde steuerstatus zugang funktionen rueckmeldung umstieg umstieg-mehrere hilfe update unlesbar land-at land-ch logo-bank demo-at demo-ch ai abo update-frage $more; do
   { grep -q "ENDE ohne Fehler" "$1/$s.log" && ! grep -qE "FEHLER|ENDE mit" "$1/$s.log"; } || { echo "NICHT bestanden: $s"; tail -5 "$1/$s.log"; bad=1; }
 done
 exit $bad

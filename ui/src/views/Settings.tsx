@@ -1,9 +1,9 @@
-import { FolderInput, Plus, Unplug } from 'lucide-react'
-import { useState } from 'react'
+import { FolderInput, ImagePlus, Plus, Unplug } from 'lucide-react'
+import { useRef, useState } from 'react'
 import { formHinweis, kannLand, useAction, useApp, useLoad, vatStatus, type Account, type Land } from '../app'
 import { dateTime, plural, satz } from '../fmt'
 import { saldoListe } from './Start'
-import { call, DEVICE, keyLabel, pickFolder, type Json } from '../host'
+import { call, DEVICE, keyLabel, pickFolder, toB64, type Json } from '../host'
 import { AccountPicker, Button, Empty, Field, Loading, Modal, MoneyInput, Page, rowProps, SearchInput, Segmented, Select, Tag, TextInput, Unchecked } from '../ui'
 import { useSamples } from './Inbox'
 import { openReport } from '../report'
@@ -51,6 +51,30 @@ function Saldo({ update }: { update: (x: Json) => void }) {
   </section>
 }
 
+/** Firmenlogo. Der Rechenkern prüft das Bild und liefert zurück, was er davon behält, samt Größe auf dem Papier. */
+function LogoCard() {
+  const { company, bump, toast, ask } = useApp()
+  const { run, busy } = useAction()
+  const { data: logo, error } = useLoad<Json | null>('logo.get')
+  const input = useRef<HTMLInputElement>(null)
+  const set = (f: File) => run(async () => {
+    if (f.size > 10_000_000) throw 'Die Datei ist größer als 10 MB. Nimm eine kleinere Fassung deines Logos.'
+    await call('logo.set', { b64: await toB64(f) })
+    bump(); toast('Logo gespeichert. Neue Rechnungen, Angebote und Mahnungen tragen es ab jetzt.')
+  })
+  const remove = () => run(async () => {
+    if (!(await ask({ title: 'Logo entfernen?', text: 'Neue Schreiben entstehen dann ohne Logo. Was du schon gestellt hast, bleibt unverändert.', ok: 'Entfernen', danger: true }))) return
+    await call('logo.remove'); bump(); toast('Logo entfernt.')
+  })
+  return <section className="card logo-card"><h2>Logo</h2>
+    <p className="soft">Es steht oben rechts auf Rechnungen, Angeboten, Stornorechnungen und Mahnungen. Schon gestellte Rechnungen ändern sich nicht.</p>
+    {error && <p className="notice bad">{error}</p>}
+    <input ref={input} type="file" hidden accept=".png,.jpg,.jpeg,image/png,image/jpeg" onChange={(e) => { const f = e.target.files?.[0]; if (f) set(f); e.target.value = '' }} />
+    {logo && <><div className="logo-preview"><img src={`data:image/png;base64,${logo.b64}`} alt={`Logo von ${company.name}`} style={{ width: `${logo.mm[0]}mm` }} /></div>
+      <p className="soft">Auf dem Papier ist es etwa {logo.mm[0]} mal {logo.mm[1]} mm groß.{logo.klein && ' Das Bild hat wenige Bildpunkte und bleibt deshalb kleiner, damit es scharf ist. Ab 340 in der Breite oder 144 in der Höhe nutzt es den ganzen Platz.'}</p></>}
+    <div className="row"><Button kind={logo ? 'plain' : 'primary'} icon={<ImagePlus size={15} />} busy={busy} onClick={() => input.current?.click()}>{logo ? 'Ersetzen' : 'Bild wählen'}</Button>{logo && <Button kind="ghost" disabled={busy} onClick={remove}>Entfernen</Button>}<small className="soft">PNG oder JPG, höchstens 10 MB</small></div></section>
+}
+
 function Company() {
   const { company: c, land, kann, bump, toast } = useApp()
   const { texte: t, worte: w } = land
@@ -70,6 +94,7 @@ function Company() {
   return <>
     <LandCard />
     <section className="card"><h2>Firma</h2><div className="grid2">{text('name', 'Name')}{text('legal_form', 'Rechtsform', false, land.hinweis ? formHinweis(land, c.legal_form) || undefined : undefined)}{text('owner', 'Inhaber oder Geschäftsführung')}{text('street', 'Straße und Hausnummer')}{text('zip', 'PLZ')}{text('city', 'Ort')}{text('email', 'E-Mail')}{text('phone', 'Telefon')}{w.steuernummer && text('tax_no', w.steuernummer)}{text('vat_id', w.uid)}</div></section>
+    {kann('rechnungen') && <LogoCard />}
     <section className="card"><h2>{w.steuer}</h2><div className="grid2">
       <Field wide label={`${w.steuer} auf deinen Rechnungen`} hint={status === 'regel' ? undefined : t.ohne_abzug}>{(id) => <Select key={rev} id={id} value={status === 'befreit' && gruende.length ? c.vat_exempt : status} onChange={setStatus} options={statusListe} />}</Field>
       {status === 'befreit' && !gruende.length && <Field wide label={t.ziffer} hint={t.ziffer_hilfe}>{(id) => <TextInput key={rev} id={id} value={c.vat_exempt === 'andere' ? '' : c.vat_exempt} onCommit={(v) => save('vat_exempt')(v.trim() || 'andere')} />}</Field>}

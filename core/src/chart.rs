@@ -196,6 +196,11 @@ pub fn with_deduction(key: &str) -> &str {
     WITHOUT.iter().find(|p| p.1 == key && p.1 != "wareneingang").map_or(key, |p| p.0)
 }
 
+/// Gehört der Schlüssel zu einem Bankkonto? Die ersten drei stehen im Kontenrahmen, „bank4“ und alle weiteren entstehen mit dem Bankkonto.
+pub fn ist_bank(key: &str) -> bool {
+    key.strip_prefix("bank").is_some_and(|n| n.bytes().all(|b| b.is_ascii_digit()))
+}
+
 /// Nummer zu einem Schlüssel. Der Kontenrahmen bestimmt das Land.
 pub fn no(chart: &str, key: &str) -> &'static str {
     Land::vom_rahmen(chart).konto(chart, key, "E").unwrap_or_else(|| panic!("Konto-Schlüssel fehlt: {key}"))

@@ -1,7 +1,7 @@
 //! Schweiz. Werte aus reference/laender/schweiz.md, Auswahl nach umfang.md.
 //!
 //! Aufbau und Nummern folgen dem Schulkontenrahmen KMU (Mattle, Helbling, Pfaff), die Bezeichnungen sind eigene Kurzformen. Quellenangabe in DRITTANBIETER.md.
-//! Nicht in der Schulversion stehen 1010, 1021, 1090, 2203, 6510, 6530 und 9100.
+//! Nicht in der Schulversion stehen 1010, 1021, 1090, 2203, 6510, 6530 und 9100. 1022 bis 1044 für weitere Bankkonten vergibt die App selbst.
 use super::{kalender, rechnung::{pruefen_ch, Fall, Mahnung, Rechnung}, Bericht, Grenzen, Land, Regeln, Texte, Worte};
 use crate::{
     auswertung_ch,
@@ -184,6 +184,7 @@ pub const REGELN: Regeln = Regeln {
     tausend: '’',
     komma: '.',
     rahmen: &[("KMU", "Kontenrahmen KMU, Auswahl für kleine Firmen")],
+    banken: &[("KMU", 1022, 1044, 1)],
     konten: KONTEN,
     ersatz: ERSATZ,
     steuer: STEUER,

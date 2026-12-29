@@ -13,6 +13,7 @@ pub const REGELN: Regeln = Regeln {
     tausend: '.',
     komma: ',',
     rahmen: &[("SKR03", "SKR03"), ("SKR04", "SKR04")],
+    banken: &[("SKR03", 1230, 1280, 10), ("SKR04", 1830, 1880, 10)],
     konten: chart::ACCOUNTS,
     ersatz: &[],
     steuer: tax::TAX_CODES,

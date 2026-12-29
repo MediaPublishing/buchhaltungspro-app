@@ -53,6 +53,8 @@ Für Österreich und die Schweiz ist das die erste Fassung. Lass deine Steuerber
 
 ### Schweiz
 
+Noch nie Buchhaltung gemacht? Die ersten Schritte in der richtigen Reihenfolge und wann du einen Treuhänder brauchst, stehen in der Hilfe der App unter „Wie fange ich in der Schweiz an?“.
+
 **Das geht:** Franken, 8,1, 2,6 und 3,8 % MWST, für Leistungen bis Ende 2023 die früheren Sätze. Abrechnung effektiv oder mit Saldosteuersatz, nach vereinbarten oder vereinnahmten Entgelten. Rechnungen mit QR-Zahlteil, eingehende QR-Rechnungen aus PDF und Foto, Zahlungsdatei im Inland (pain.001), Kontoauszug camt.053, Erfolgsrechnung, Kassabuch, Anlagen. Für deinen Treuhänder gibt es die Buchungen als CSV und Excel.
 
 **Das geht nicht:**
@@ -97,11 +99,38 @@ Unter **Bisherige Importe** machst du einen ganzen Import rückgängig, solange 
 
 Der Auszug muss in der Währung deiner Firma sein, sonst lehnt die App ihn ab. In der Schweiz ordnet sie Zahlungen auch über die QR- oder Creditor-Referenz zu, wenn Betrag und Firma passen.
 
+### Mehrere Bankkonten
+
+Unter **Bank › Konto anlegen** legst du jedes Konto mit IBAN und Anfangsbestand an. Je Konto liest du eine eigene Datei ein. Bei CAMT.053 erkennt die App das Konto an der IBAN, bei CSV wählst du es aus. So viele Konten passen in eine Firma:
+
+| Land | Bankkonten | Nummern ab dem vierten Konto |
+|---|---|---|
+| Deutschland, SKR03 | 9 | 1230 bis 1280 in Zehnerschritten |
+| Deutschland, SKR04 | 9 | 1830 bis 1880 in Zehnerschritten |
+| Österreich | 85 | 2803 bis 2884 |
+| Schweiz | 26 | 1022 bis 1044 |
+
+In Österreich und der Schweiz hat die App diese Nummern selbst zugeordnet, sie sind keine amtliche Vorgabe. Ist eine Nummer in deiner Firma schon vergeben, überspringt die App sie, und es passen entsprechend weniger Konten hinein. Das Sachkonto entsteht erst, wenn du das Bankkonto anlegst.
+
+Überweist du Geld zwischen deinen eigenen Konten, schlägt die App unter **Aufgaben** ein Zwischenkonto vor, den Geldtransit. In Österreich heißt es „Schwebende Geldbewegungen“. Buche beide Seiten darauf, dann zählt die Umbuchung weder als Einnahme noch als Ausgabe.
+
 ## Rechnungen schreiben
 
 Neue Rechnung mit `⌘N` oder `Strg+N`. Solange sie Entwurf ist, kannst du alles ändern. Mit **Rechnung stellen** bekommt sie ihre Nummer und wird gebucht, danach geht nur noch Storno. Du sicherst sie als PDF, in Deutschland auch als XRechnung, und verschickst sie aus deinem Mailprogramm. Fehlt eine Pflichtangabe deines Landes, sagt die App vorher, welche.
 
 In der Schweiz druckt die App Zahlteil und Empfangsschein auf das PDF. Dafür trägst du unter **Einstellungen › Firma und Steuer** Adresse und IBAN ein. Ob es eine QR-IBAN ist, erkennt sie selbst. Fehlt etwas, steht statt des Zahlteils ein Hinweis in der App.
+
+### Dein Logo
+
+Unter **Einstellungen › Firma und Steuer › Logo** wählst du ein Bild, ersetzt es oder entfernst es wieder. Das Logo gilt für diese Firma und steht oben rechts auf Rechnungen, Angeboten, Stornorechnungen und Mahnungen.
+
+- PNG oder JPG, höchstens 10 MB, 10.000 Bildpunkte je Seite und 25 Millionen Bildpunkte insgesamt, mindestens 16 je Seite. JPG in Druckfarben (CMYK) lehnt die App ab.
+- Es wird höchstens 60 mm breit und 25 mm hoch. Kleine Bilder bleiben kleiner, damit sie scharf sind. Ab 340 Bildpunkten Breite oder 144 Höhe nutzt es den ganzen Platz.
+- Durchsichtige Stellen bleiben durchsichtig. Farbprofile übernimmt die App nicht, kräftige Farben können deshalb leicht abweichen.
+- Ort, Kamera und andere Zusatzdaten entfernt sie vor dem Speichern.
+- Ist der Firmenname so lang, dass kein Platz bleibt, hat er Vorrang und das Logo fehlt.
+- Schon gestellte Rechnungen ändern sich nicht.
+- Sicherungen nehmen das Logo mit. An eine AI, über MCP oder in eine Rückmeldung geht es nie.
 
 ## Monat abschließen
 

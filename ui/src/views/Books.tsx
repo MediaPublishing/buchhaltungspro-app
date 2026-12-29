@@ -1,6 +1,6 @@
 import { FileText, Lock, NotebookPen, Pencil, TrendingDown, Undo2 } from 'lucide-react'
 import { useEffect, useState } from 'react'
-import { useAction, useApp, useLoad, type Land } from '../app'
+import { istBank, useAction, useApp, useLoad, type Account, type Land } from '../app'
 import { addDays, date, dateTime, eur, money, periodLabel, periodRange, plural, spalte, today } from '../fmt'
 import { call, type Json } from '../host'
 import { AccountPicker, Amount, Button, DateInput, Empty, Field, IconButton, Loading, Modal, MoneyInput, Page, PeriodPicker, rowProps, SearchInput, Segmented, Tag, TaxSelect, TextInput } from '../ui'
@@ -14,7 +14,7 @@ function ManualDialog({ onClose }: { onClose: () => void }) {
   const set = (x: Json) => setF((o: Json) => ({ ...o, ...x }))
   const acc = accounts.find((a) => a.no === f.haben)?.kind === 'ertrag' ? f.haben : f.soll
   const save = async () => { if (await run(() => call('entry.manual', f))) { bump(); toast('Buchung erfasst.'); onClose() } }
-  const noBank = (a: Json) => !a.key.match(/^bank\d?$/)
+  const noBank = (a: Account) => !istBank(a)
   return (
     <Modal title="Buchung von Hand" onClose={onClose} foot={<><Button onClick={onClose}>Abbrechen</Button><Button kind="primary" keys="⌘↩" busy={busy} onClick={save}>Buchen</Button></>}>
       <p className="soft">Für Privatentnahmen, Umbuchungen oder Korrekturen. Belege und Zahlungen buchst du besser über Eingang und Aufgaben.</p>
