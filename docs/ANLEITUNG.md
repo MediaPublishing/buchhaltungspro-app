@@ -141,7 +141,7 @@ Unter **Einstellungen › Firma und Steuer › Logo** wählst du ein Bild, erset
 
 ## Sichern
 
-Unter **Einstellungen › Sicherung und Daten** richtest du eine verschlüsselte Sicherung ein, zum Beispiel in einem Ordner von iCloud Drive, OneDrive oder Nextcloud. Bewahre Kennwort und Notfallblatt getrennt davon auf. Ohne sie kommt niemand mehr an die Sicherung, auch wir nicht.
+Unter **Einstellungen › Sicherung und Daten** richtest du eine verschlüsselte Sicherung ein, zum Beispiel auf einem USB-Stick, einer externen Platte oder in einem anderen Ordner. Eine Cloud wie iCloud Drive, OneDrive oder Nextcloud geht auch, nötig ist sie nicht. Nimm nicht die Platte, auf der die App läuft, sonst ist die Sicherung bei einem Geräteschaden auch weg. Bewahre Kennwort und Notfallblatt getrennt davon auf. Ohne sie kommt niemand mehr an die Sicherung, auch wir nicht.
 
 ## Updates
 
@@ -237,7 +237,7 @@ In einer einzigen Datei auf deinem Rechner:
 - Mac: `~/Library/Application Support/app.buchhaltungspro.desktop/`
 - Windows: `%APPDATA%\app.buchhaltungspro.desktop\`
 
-Belege und Buchungen verlassen den Rechner nur, wenn du sie exportierst oder einen Cloud-Ordner für die Sicherung wählst. Auch an eine AI gehen Daten nur, wenn du dem Senden an einen Anbieter zustimmst oder deiner AI-App das Lesen erlaubst. Nach Updates sucht die App nur, wenn du zugestimmt hast oder selbst auf **Jetzt suchen** klickst. GitHub sieht dabei deine Internetadresse, aber nichts aus deiner Buchhaltung. Eine Rückmeldung sendet sie erst, wenn du sie abschickst. Fehlerberichte ohne Nachfrage gibt es nur, wenn du sie in den Einstellungen einschaltest.
+Belege und Buchungen verlassen den Rechner nur, wenn du sie exportierst oder für die Sicherung freiwillig einen Cloud-Ordner wählst. Auch an eine AI gehen Daten nur, wenn du dem Senden an einen Anbieter zustimmst oder deiner AI-App das Lesen erlaubst. Nach Updates sucht die App nur, wenn du zugestimmt hast oder selbst auf **Jetzt suchen** klickst. GitHub sieht dabei deine Internetadresse, aber nichts aus deiner Buchhaltung. Eine Rückmeldung sendet sie erst, wenn du sie abschickst. Fehlerberichte ohne Nachfrage gibt es nur, wenn du sie in den Einstellungen einschaltest.
 
 ## Was die App nicht kann
 

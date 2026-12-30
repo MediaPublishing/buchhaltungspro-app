@@ -177,7 +177,7 @@ function InboxFolder() {
   const scan = async () => { const r = await call('inbox.scan'); bump(); toast(r.failed?.length ? `${r.failed[0].name}: ${r.failed[0].reason}` : r.added ? `${plural(r.added, 'Beleg', 'Belege')} übernommen.${r.unread ? ` ${r.unread} davon nicht ganz gelesen, das startest du im Belegeingang noch einmal.` : ''}` : 'Nichts Neues im Belegordner.', { error: !!r.failed?.length || r.unread > 0 }) }
   const pick = () => run(async () => { const path = await pickFolder(); if (path) { await call('inbox.set', { path }); await scan() } })
   return <section className="card"><header className="card-head"><h2>Belegordner</h2>{dir ? <Tag tone="green">aktiv</Tag> : <Tag>aus</Tag>}</header>
-    <p>Lege Belege in einen Ordner und sie erscheinen im Eingang. Liegt der Ordner in deinem Cloud-Dienst, kannst du sie vom Telefon aus dort speichern. Übernommene Dateien wandern in den Unterordner „Übernommen“.</p>
+    <p>Lege Belege in einen Ordner und sie erscheinen im Eingang. Der Ordner liegt auf deinem Rechner. Nutzt du eine Cloud, kann er auch dort liegen. Übernommene Dateien wandern in den Unterordner „Übernommen“.</p>
     {dir && <p className="mono">{dir}</p>}
     <div className="row"><Button kind={dir ? 'plain' : 'primary'} icon={<FolderInput size={15} />} busy={busy} onClick={pick}>{dir ? 'Anderen Ordner wählen' : 'Ordner wählen'}</Button>{dir && <><Button busy={busy} onClick={() => run(scan)}>Jetzt nachsehen</Button><Button kind="ghost" onClick={() => run(async () => { await call('inbox.set', { path: '' }); bump() })}>Abschalten</Button></>}</div></section>
 }

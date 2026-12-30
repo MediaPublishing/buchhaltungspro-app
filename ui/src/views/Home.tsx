@@ -75,7 +75,7 @@ export function useSteps() {
     { title: 'Bankkonto anlegen', how: 'Name und Kontostand genügen. Dann stimmt dein Saldo vom ersten Tag an.', ok: s.bank, button: 'Konto anlegen', run: () => go('bank') },
     { title: 'Kontoauszug einlesen', how: `Öffne im ${banking(land)} deine Umsätze und exportiere sie als CAMT.053 oder CSV. Die Datei ziehst du hier ins Fenster, ich ordne die Zahlungen deinen Belegen zu.`, ok: s.tx, button: 'Datei auswählen', run: () => openImport() },
     { title: nummer ? `Anschrift und ${steuernummer || uid} ergänzen` : 'Anschrift ergänzen', how: `Straße, PLZ${nummer ? `, Ort und ${nummer}` : ' und Ort'} stehen auf jeder Rechnung, die du schreibst.`, ok: s.address, button: 'Jetzt ergänzen', run: () => go('settings') },
-    { title: 'Sicherung einrichten', how: 'Buchhaltungspro legt eine verschlüsselte Kopie in deinen Cloud-Ordner oder auf ein Laufwerk. Dann ist auch nach einem Geräteschaden alles da.', ok: !!vault.active, button: 'Sicherung einrichten', run: () => go('settings', { tab: 'daten', vault: 'neu' }) },
+    { title: 'Sicherung einrichten', how: 'Buchhaltungspro legt eine verschlüsselte Kopie auf ein Laufwerk oder in einen Ordner deiner Wahl. Eine Cloud ist nicht nötig. Liegt die Kopie auf einem anderen Gerät, ist auch nach einem Geräteschaden alles da.', ok: !!vault.active, button: 'Sicherung einrichten', run: () => go('settings', { tab: 'daten', vault: 'neu' }) },
   ]
   return { steps, next: steps.find((x) => !x.ok), done: steps.filter((x) => x.ok).length }
 }

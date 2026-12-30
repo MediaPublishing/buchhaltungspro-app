@@ -1,4 +1,4 @@
-import { CircleAlert, CircleCheck, CloudUpload, FileText, FolderOpen, FolderPlus, KeyRound, RefreshCw, RotateCcw, ShieldCheck } from 'lucide-react'
+import { CircleAlert, CircleCheck, HardDrive, FileText, FolderOpen, FolderPlus, KeyRound, RefreshCw, RotateCcw, ShieldCheck } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { errText, useAction, useApp, useLoad } from '../app'
 import { dateTime, plural } from '../fmt'
@@ -20,7 +20,7 @@ export function RestoreDialog({ onClose, note }: { onClose: () => void; note: st
   const go = () => work(async () => { await restore(pass); sessionStorage.setItem('hinweis', note); location.reload() })
   return (
     <Modal title="Sicherung zurückspielen" onClose={() => !busy && onClose()} foot={<><Button onClick={onClose} disabled={busy}>Abbrechen</Button>{file ? <Button kind="danger" icon={<RotateCcw size={15} />} busy={busy || (file.encrypted && !pass.trim())} onClick={go}>Zurückspielen</Button> : <Button kind="primary" icon={<FolderOpen size={15} />} busy={busy} onClick={pick}>Sicherung wählen</Button>}</>}>
-      {!file ? <p>Automatische Sicherungen liegen im Ordner „{FOLDER}“ in deinem Cloud-Ordner oder auf dem Laufwerk, das du gewählt hast. Nimm die neueste Datei.</p> : <>
+      {!file ? <p>Automatische Sicherungen liegen im Ordner „{FOLDER}“ auf dem Laufwerk oder in dem Ordner, den du gewählt hast. Nimm die neueste Datei.</p> : <>
         <p><b>{file.name}</b><br /><span className="soft">{file.created ? `Stand vom ${dateTime(file.created)}` : 'Unverschlüsselte Sicherung'}</span> <button type="button" className="link" onClick={pick}>Andere wählen</button></p>
         {file.encrypted && <Field label="Code oder Kennwort" hint="Es steht auf deinem Notfallblatt. Groß- und Kleinschreibung und Striche sind beim Code egal.">{(id) => <TextInput id={id} live className="mono code-in" autoComplete="off" value={pass} onCommit={setPass} />}</Field>}
         <p className="soft gap">Alle Firmen, Belege und Buchungen in der App werden durch diesen Stand ersetzt. Der jetzige Stand bleibt als eigene Datei im Datenordner liegen.</p>
@@ -58,11 +58,11 @@ function Wizard({ old, onClose }: { old?: Json; onClose: () => void }) {
   const test = () => run(async () => { setProbe(await call('vault.probe', { pass: typed })); bump() })
   if (step === 'ort') return (
     <Modal size="big" title="Wohin soll die Sicherung?" onClose={onClose} foot={<><Button onClick={onClose}>Abbrechen</Button>{old && <Button busy={busy} disabled={!on.length} onClick={() => start(false)}>Nur Orte speichern</Button>}<Button kind="primary" disabled={!on.length} onClick={() => setStep('code')}>{old ? 'Neues Kennwort vergeben' : 'Weiter'}</Button></>}>
-      <p>Buchhaltungspro verschlüsselt die Sicherung auf diesem {DEVICE} und legt nur die verschlüsselte Datei ab. Der Cloud-Dienst lädt sie hoch, lesen kann er sie nicht. Bis zu drei Orte sind möglich.</p>
+      <p>Buchhaltungspro verschlüsselt die Sicherung auf diesem {DEVICE} und legt nur die verschlüsselte Datei ab. Nimm einen USB-Stick, eine externe Platte oder einen anderen Ordner. Eine Cloud ist freiwillig, der Dienst kann die Datei nicht lesen. Bis zu drei Orte sind möglich.{!old && !!found?.length && ' Das Häkchen beim Cloud-Ordner ist nur ein Vorschlag, du kannst es entfernen.'}</p>
       {!found ? <Loading /> : <div className="places">{places.map((p) => <label key={p.path} className={on.includes(p.path) ? 'on' : ''}><input type="checkbox" checked={on.includes(p.path)} disabled={!on.includes(p.path) && on.length > 2} onChange={(e) => setOn((l) => (e.target.checked ? [...l, p.path] : l.filter((x) => x !== p.path)))} /><span><b>{p.name}</b><small>{p.path.replace(/^.*\/Library\/Mobile Documents\/com~apple~CloudDocs/, 'iCloud Drive').replace(/^.*\/Library\/CloudStorage\//, '').replace(/^\/Users\/[^/]+/, '~')}</small></span></label>)}
-        {!places.length && <p className="soft">Auf diesem {DEVICE} ist kein Cloud-Dienst eingerichtet. Wähle einen Ordner, am besten auf einem anderen Laufwerk.</p>}</div>}
+        {!places.length && <p className="soft">Wähle ein Laufwerk oder einen Ordner. Eine Cloud brauchst du nicht.</p>}</div>}
       <Button kind="ghost" icon={<FolderPlus size={15} />} busy={busy} onClick={add}>Anderen Ordner oder Laufwerk wählen</Button>
-      <p className="tip gap">{land.texte.speicherort}</p>
+      <p className="tip gap">Eine Sicherung auf derselben Platte hilft nicht, wenn dieser {DEVICE} kaputtgeht. {land.texte.speicherort}</p>
     </Modal>
   )
   if (step === 'code') return (
@@ -116,10 +116,10 @@ export function VaultCard() {
     <section className="card vault"><header className="card-head"><h2>Automatische Sicherung</h2>{v.active ? v.targets.some((t: Json) => t.error) ? <Tag tone="red">bitte prüfen</Tag> : <Tag tone="green"><ShieldCheck size={11} />verschlüsselt</Tag> : <Tag tone="amber">aus</Tag>}</header>
       {v.active ? <>
         <ul className="vault-list">{v.targets.map((t: Json) => <li key={t.path}>{t.error ? <CircleAlert size={18} className="neg" /> : <CircleCheck size={18} className="pos" />}<div><b>{t.name}</b><small>{t.error || (t.last_ok ? `Zuletzt ${dateTime(t.last_ok)}, ${size(t.size)}, ${plural(t.count, 'Stand', 'Stände')}` : 'Noch keine Sicherung')}</small></div>{t.last_file && <Button kind="ghost" icon={<FolderOpen size={14} />} onClick={() => run(() => reveal(`${t.path}/${FOLDER}/${t.last_file}`))}>{isMac ? 'Im Finder' : 'Im Explorer'}</Button>}</li>)}</ul>
-        <p className="soft">{v.probed ? `Zuletzt geprobt am ${dateTime(v.probed)}.` : 'Noch nie geprobt. Eine Probe zeigt dir, dass dein Schlüssel passt.'} Ob der Cloud-Dienst die Datei schon hochgeladen hat, siehst du in dessen Programm.</p>
-        <div className="row"><Button kind="primary" icon={<CloudUpload size={15} />} busy={busy} onClick={now}>Jetzt sichern</Button><Button icon={<KeyRound size={15} />} onClick={() => setDialog('probe')}>Probe</Button><Button icon={<RefreshCw size={15} />} onClick={() => setDialog('ein')}>Orte oder Kennwort ändern</Button><Button kind="ghost" onClick={off}>Abschalten</Button></div>
+        <p className="soft">{v.probed ? `Zuletzt geprobt am ${dateTime(v.probed)}.` : 'Noch nie geprobt. Eine Probe zeigt dir, dass dein Schlüssel passt.'} Nutzt du eine Cloud, siehst du in deren Programm, ob die Datei schon hochgeladen ist.</p>
+        <div className="row"><Button kind="primary" icon={<HardDrive size={15} />} busy={busy} onClick={now}>Jetzt sichern</Button><Button icon={<KeyRound size={15} />} onClick={() => setDialog('probe')}>Probe</Button><Button icon={<RefreshCw size={15} />} onClick={() => setDialog('ein')}>Orte oder Kennwort ändern</Button><Button kind="ghost" onClick={off}>Abschalten</Button></div>
       </> : <>
-        <p>Deine Buchhaltung landet verschlüsselt in iCloud Drive, Google Drive, Dropbox, OneDrive, Nextcloud oder auf einem Laufwerk. Verschlüsselt wird auf diesem {DEVICE}, den Schlüssel hast nur du.</p>
+        <p>Freiwillig, aber ratsam: Deine Buchhaltung landet verschlüsselt auf einem USB-Stick, einer externen Platte oder in einem Ordner deiner Wahl. Eine Cloud brauchst du dafür nicht, sie geht aber auch. Verschlüsselt wird auf diesem {DEVICE}, den Schlüssel hast nur du.</p>
         <Button kind="primary" icon={<ShieldCheck size={15} />} onClick={() => setDialog('ein')}>Sicherung einrichten</Button>
       </>}
     </section>
@@ -132,5 +132,5 @@ export function VaultNote() {
   const { vault: v, go, company } = useApp()
   const bad = v.active && v.targets.some((t: Json) => t.error)
   if (!v.active && company.is_demo) return null
-  return <button type="button" className={`vault-note ${bad ? 'bad' : v.active ? 'ok' : ''}`} onClick={() => go('settings', { tab: 'daten' })}>{bad ? <CircleAlert size={14} /> : v.active ? <ShieldCheck size={14} /> : <CloudUpload size={14} />}<span>{bad ? 'Sicherung prüfen' : v.active ? (v.last_ok ? `Gesichert ${dateTime(v.last_ok).replace(" Uhr", "")}` : 'Sicherung läuft') : 'Noch keine Sicherung'}</span></button>
+  return <button type="button" className={`vault-note ${bad ? 'bad' : v.active ? 'ok' : ''}`} onClick={() => go('settings', { tab: 'daten' })}>{bad ? <CircleAlert size={14} /> : v.active ? <ShieldCheck size={14} /> : <HardDrive size={14} />}<span>{bad ? 'Sicherung prüfen' : v.active ? (v.last_ok ? `Gesichert ${dateTime(v.last_ok).replace(" Uhr", "")}` : 'Sicherung läuft') : 'Noch keine Sicherung'}</span></button>
 }
