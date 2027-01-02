@@ -54,15 +54,28 @@ fn vat_events(c: &Connection, co: &Company, today: &str) -> Res<Vec<Value>> {
 
 /// Gewinn des Jahres und die Rücklage für die Steuer darauf
 fn reserve(c: &Connection, co: &Company, today: &str) -> Res<Value> {
-    let year = &today[..4];
-    let (from, to) = (format!("{year}-01-01"), format!("{year}-12-31"));
+    let year: i64 = today[..4].parse().unwrap_or(0);
     let (pct, form) = (int(c, "SELECT tax_reserve FROM companies WHERE id=?", params![co.id])?, db::text(c, "SELECT legal_form FROM companies WHERE id=?", params![co.id])?);
     // Kapitalgesellschaften bilanzieren, für alle anderen zählt die Ergebnisrechnung des Landes
     let accrual = ["GmbH", "UG", "AG"].iter().any(|f| form.starts_with(f));
-    let profit = if accrual { reports::result_of(&reports::bwa_groups(c, co, &from, today)?) } else { reports::ergebnis(c, co, &from, today)?.meta["profit"].as_i64().unwrap_or(0) };
-    let paid = int(c, "SELECT SUM(l.debit-l.credit) FROM lines l JOIN entries e ON e.id=l.entry_id WHERE e.company_id=? AND l.account=? AND e.date BETWEEN ? AND ?", params![co.id, co.acc("privatsteuern"), from, to])?;
-    let want = money::div_round(profit.max(0) as i128 * pct as i128, 100);
-    Ok(json!({ "profit": profit, "percent": pct, "target": want, "paid": paid, "amount": (want - paid.max(0)).max(0) }))
+    // Gewinn, gewünschte Rücklage und gezahlte Steuern eines Jahres
+    let jahr = |y: i64, bis: &str| -> Res<(Cents, Cents, Cents)> {
+        let (from, to) = (format!("{y}-01-01"), format!("{y}-12-31"));
+        let profit = if accrual { reports::result_of(&reports::bwa_groups(c, co, &from, bis)?) } else { reports::ergebnis(c, co, &from, bis)?.meta["profit"].as_i64().unwrap_or(0) };
+        let paid = int(c, "SELECT SUM(l.debit-l.credit) FROM lines l JOIN entries e ON e.id=l.entry_id WHERE e.company_id=? AND l.account=? AND e.date BETWEEN ? AND ?", params![co.id, co.acc("privatsteuern"), from, to])?;
+        Ok((profit, money::div_round(profit.max(0) as i128 * pct as i128, 100), paid))
+    };
+    let (profit, want, paid) = jahr(year, today)?;
+    // Die Steuer auf den Gewinn des Vorjahres ist am 1. Januar noch nicht gezahlt. Was seither ans Amt ging, deckt zuerst sie.
+    let (old_profit, old_want, old_paid) = jahr(year - 1, &format!("{}-12-31", year - 1))?;
+    let done = db::text(c, "SELECT value FROM settings WHERE key=?", params![format!("steuer:fertig:{}:{}", co.id, year - 1)])? == "1";
+    let old_open = if done { 0 } else { (old_want - old_paid.max(0)).max(0) };
+    let old = (old_open - paid.max(0)).max(0);
+    let now = (want - (paid.max(0) - (old_open - old))).max(0);
+    Ok(json!({
+        "year": year, "profit": profit, "percent": pct, "target": want, "paid": paid, "current": now, "amount": old + now,
+        "previous": { "year": year - 1, "profit": old_profit, "paid": old_paid, "amount": old, "done": done, "needed": old_want > 0 },
+    }))
 }
 
 pub fn forecast(c: &Connection, co: &Company, months: i64) -> Res<Value> {

@@ -79,9 +79,9 @@ await step('Steuerauswertung', async () => {
 await step('Rechnung schreiben', async () => {
   await key('n', { metaKey: true }); await wait(() => /Neue Rechnung/.test(title()), 'Rechnung'); lies('Neue Rechnung'); const s = field('Kunde'); await type(s, [...s.options].find((o) => /Kaltenbach/.test(o.textContent)).value)
   await type($('.item textarea'), 'Plakatserie, drei Motive'); const q = $('.item .qty'); await type(q, '2,5'); q.blur(); const m = $('.item .money-input input'); await type(m, '1200'); m.blur(); await wait(() => $('.sums')?.textContent.includes(r.summe) && $('.sheet img'), 'Summe'); check(true, `Summe ${r.w} ${r.summe}`)
-  await key('Enter', { metaKey: true }); await wait(() => $('.modal'), 'Rückfrage'); await click('Rechnung stellen', '.modal-foot'); await wait(() => /RE-2026-0049/.test(title()), 'Nummer ' + toast()); await wait(() => $('.sheet img'), 'Vorschau'); lies('Gestellte Rechnung')
-  await click('PDF sichern'); await wait(() => /RE-2026-0049\.pdf/.test(toast()), 'PDF'); check(true, 'Rechnung als PDF gesichert')
-  const v = (await api('invoice.list')).find((x) => x.number === 'RE-2026-0049'), d = await api('doc.get', { id: (await api('invoice.get', { id: v.id })).document_id })
+  await key('Enter', { metaKey: true }); await wait(() => $('.modal'), 'Rückfrage'); await click('Rechnung stellen', '.modal-foot'); await wait(() => title().includes(NEUE_NR), 'Nummer ' + toast()); await wait(() => $('.sheet img'), 'Vorschau'); lies('Gestellte Rechnung')
+  await click('PDF sichern'); await wait(() => toast().includes(`${NEUE_NR}.pdf`), 'PDF'); check(true, 'Rechnung als PDF gesichert')
+  const v = (await api('invoice.list')).find((x) => x.number === NEUE_NR), d = await api('doc.get', { id: (await api('invoice.get', { id: v.id })).document_id })
   check(d.gross === (land === 'AT' ? 360000 : 324300), 'Gebucht mit demselben Betrag'); check(!btn('E-Rechnung'), 'Kein Knopf für eine E-Rechnung')
 })
 await step('Mahnen', async () => {

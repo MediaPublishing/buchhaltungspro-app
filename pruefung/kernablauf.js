@@ -143,8 +143,8 @@ await step('Rechnung schreiben', async () => {
   await wait(() => /Rechnungsentwurf/.test(title()) && $('.sheet img'), 'Entwurf mit Vorschau')
   await wait(() => /3\.570,00/.test($('.sums').textContent), 'Summe 3.570,00'); check(true, 'Summe ' + $('.sums').textContent)
   await key('Enter', { metaKey: true }); await wait(() => $('.modal'), 'Rückfrage'); await click('Rechnung stellen', '.modal-foot')
-  await wait(() => /RE-2026-0049/.test(title()), 'Nummer'); check(true, 'gestellt als ' + title())
-  await click('PDF sichern'); await wait(() => /RE-2026-0049\.pdf/.test(toast()), 'PDF'); check(true, 'Rechnung als PDF gesichert')
+  await wait(() => title().includes(NEUE_NR), 'Nummer'); check(true, 'gestellt als ' + title())
+  await click('PDF sichern'); await wait(() => toast().includes(`${NEUE_NR}.pdf`), 'PDF'); check(true, 'Rechnung als PDF gesichert')
 })
 await step('Suche', async () => {
   await key('k', { metaKey: true }); await wait(() => $('.palette input'), 'Suche'); await type($('.palette input'), '0049'); await wait(() => $$('.palette li').length > 0 && /Kaltenbach/.test($('.palette ul').textContent), 'Treffer')

@@ -465,7 +465,10 @@ fn planung_rechnet_nach() {
     let t = T::new(firma());
     let k = t.kunde("Kunde", "DE", "");
     t.rechnung(&k, &heute(0), &heute(0), "regel", 100_000, 19).unwrap();
-    t.lieferant("PN-3", &heute(10));
+    // Der Beleg trägt das heutige Datum, sonst zählt er nach dem Jahreswechsel zum Vorjahr
+    let d = t.datei("r.xml", ubl("PN-3", "100.00", "19.00", "119.00").as_bytes());
+    t.patch(&d, json!({ "doc_date": heute(0), "due_date": heute(10) }));
+    t.call("doc.confirm", json!({ "id": d["id"] }));
     t.call("plan.save", json!({ "label": "Miete", "amount": -80_000, "date": heute(3), "every": 1 }));
     assert!(t.try_call("plan.save", json!({ "label": "", "amount": 1, "date": heute(3) })).is_err());
     let f = t.call("plan", json!({ "months": 3 }));
@@ -499,7 +502,7 @@ fn meldung_fuer_die_eu_und_monatsabschluss() {
     let d = t.beleg(&["Papierwerk Nord GmbH", "Rechnungsnummer: PN-1001", "Rechnungsdatum: 03.11.2026", "Rechnungsbetrag 119,00"]);
     let c = t.call("closing", json!({ "month": "2026-11" }));
     let state = |c: &Value, k: &str| c["items"].as_array().unwrap().iter().find(|i| i["key"] == k).map(|i| i["state"].as_str().unwrap().to_string());
-    assert_eq!((state(&c, "belege"), state(&c, "auszug"), state(&c, "zahlungen")), (Some("offen".into()), Some("offen".into()), Some("ok".into())));
+    assert_eq!((state(&c, "belege"), state(&c, "auszug"), state(&c, "zahlungen")), (Some("offen".into()), Some("offen".into()), Some("info".into())));
     t.call("doc.status", json!({ "id": d["id"], "to": "verworfen" }));
     t.umsatz("28.11.2026", "-10,00", "Laden", "Einkauf");
     let c = t.call("closing", json!({ "month": "2026-11" }));
@@ -587,4 +590,37 @@ fn verschluesselte_sicherung_und_rueckweg() {
     for o in [d, neu] {
         std::fs::remove_dir_all(o).unwrap();
     }
+}
+
+/// Am 1. Januar fiel die Rücklage auf null, obwohl die Steuer auf den Vorjahresgewinn noch offen war.
+#[test]
+fn ruecklage_bleibt_ueber_den_jahreswechsel() {
+    let t = T::new(firma());
+    let jahr: i64 = heute(0)[..4].parse().unwrap();
+    let t_alt = format!("{}-06-15", jahr - 1);
+    t.umsatz(&de_tag(&t_alt), "1000,00", "Kunde", "Honorar");
+    t.umsatz(&de_tag(&t_alt), "-50,00", "Finanzamt", "Einkommensteuer Vorauszahlung");
+    let buche = |betrag: i64, konto: &str| {
+        let offen = t.call("tx.list", json!({ "filter": "offen" }));
+        let id = offen.as_array().unwrap().iter().find(|x| x["amount"] == betrag).unwrap()["id"].clone();
+        t.call("tx.book", json!({ "id": id, "text": "", "splits": [{ "account": konto, "tax": "OHNE", "gross": betrag.abs(), "text": "" }] }));
+    };
+    let konto = |key: &str| bp_core::chart::no("SKR03", key).to_string();
+    buche(100_000, &konto("zinsertrag"));
+    buche(-5_000, &konto("privatsteuern"));
+    let r = || t.call("plan", json!({ "months": 3 }))["reserve"].clone();
+    let v = r();
+    // 30 % von 1.000 € minus 50 € Vorauszahlung, das neue Jahr hat noch keinen Gewinn
+    assert_eq!((v["previous"]["amount"].as_i64(), v["current"].as_i64(), v["amount"].as_i64()), (Some(25_000), Some(0), Some(25_000)), "{v}");
+    // Eine Zahlung im neuen Jahr deckt zuerst die alte Steuer
+    t.umsatz(&de_tag(&heute(0)), "-100,00", "Finanzamt", "Einkommensteuer Nachzahlung");
+    buche(-10_000, &konto("privatsteuern"));
+    assert_eq!(r()["amount"], 15_000);
+    // Ist der Bescheid da und bezahlt, endet die Rücklage
+    t.call("setting.set", json!({ "key": format!("steuer:fertig:{}:{}", t.co, jahr - 1), "value": "1" }));
+    assert_eq!((r()["amount"].as_i64(), r()["previous"]["done"].as_bool()), (Some(0), Some(true)));
+}
+
+fn de_tag(iso: &str) -> String {
+    format!("{}.{}.{}", &iso[8..10], &iso[5..7], &iso[..4])
 }

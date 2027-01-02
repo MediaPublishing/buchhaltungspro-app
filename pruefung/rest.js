@@ -25,7 +25,7 @@ await step('Kontakt', async () => { await nav('Kontakte'); await click('Neuer Ko
   await fill('IBAN', '', '.modal'); await click('Speichern', '.modal-foot'); await wait(() => /Testkunde/.test($('main').textContent) && !$('.modal'), 'angelegt'); check(true, 'Kontakt angelegt') })
 await step('Buchung von Hand', async () => {
   await nav('Buchungen'); await click('Buchen', '.page-head'); await wait(() => $('.modal'), 'Dialog')
-  await fill('Betrag brutto', '25,00', '.modal'); await pickAccount(field('Soll', $('.modal')), 'privatentn'); await pickAccount(field('Haben', $('.modal')), 'kasse'); await fill('Buchungstext', 'Privat aus der Kasse', '.modal')
+  await fill('Datum', '21.12.2026', '.modal'); await fill('Betrag brutto', '25,00', '.modal'); await pickAccount(field('Soll', $('.modal')), 'privatentn'); await pickAccount(field('Haben', $('.modal')), 'kasse'); await fill('Buchungstext', 'Privat aus der Kasse', '.modal')
   await click('Buchen', '.modal-foot'); await wait(() => !$('.modal') && /Privat aus der Kasse/.test($('main').textContent), 'gebucht'); check(true, 'Handbuchung im Journal')
   $$('.list tbody tr').find((r) => /Privat aus/.test(r.textContent)).click(); await click('Zurücknehmen', '.entry'); await click('Zurücknehmen', '.modal-foot'); await wait(() => !/Privat aus der Kasse/.test($('main').textContent), 'zurückgenommen'); check(true, 'Handbuchung zurückgenommen')
 })

@@ -18,6 +18,8 @@ const field = (label, root = document) => { const l = [...(root?.querySelectorAl
 const fill = async (label, v, sel) => { const el = await wait(() => field(label, sel ? $(sel) : document), 'Feld ' + label); await type(el, v); el.blur(); await sleep(150) }
 const nav = async (label) => { const b = await wait(() => $$('aside nav button').find((x) => x.querySelector('span').textContent === label), 'Bereich ' + label); b.click(); await wait(() => !$('main .loading'), label + ' geladen'); await sleep(150) }
 const toast = () => $$('.toast').map((t) => t.textContent).join(' | ')
+// Die Nummer trägt das Jahr der Rechnung, und die entsteht heute
+const NEUE_NR = `RE-${new Date().getFullYear()}-0049`
 const title = () => $('h1')?.textContent
 const file = (f) => new File([Uint8Array.from(atob(f.b64), (c) => c.charCodeAt(0))], f.name)
 const drop = async (files) => { const dt = new DataTransfer(); files.forEach((f) => dt.items.add(f)); for (const t of ['dragenter', 'dragover', 'drop']) { const e = new DragEvent(t, { bubbles: true, cancelable: true, dataTransfer: dt }); if (!e.dataTransfer) Object.defineProperty(e, 'dataTransfer', { value: dt }); document.body.dispatchEvent(e); if (t === 'dragover') await sleep(120), log('Ablagefläche sichtbar: ' + !!$('.drop-over')) } }

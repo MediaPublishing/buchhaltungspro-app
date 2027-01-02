@@ -30,7 +30,8 @@ pub fn check(c: &Connection, co: &Company, month: &str) -> Res<Value> {
     if missing.is_empty() { add("auszug", "ok", "Kontoauszüge reichen bis zum Monatsende".into(), String::new(), "bank") } else { add("auszug", "offen", "Kontoauszug prüfen".into(), format!("Keine Umsätze in den letzten Tagen des Monats: {}.", missing.join(", ")), "bank") }
 
     let tx = n("SELECT COUNT(*) FROM transactions WHERE company_id=? AND status='offen' AND date BETWEEN ? AND ?")?;
-    if tx == 0 { add("zahlungen", "ok", "Alle Zahlungen sind zugeordnet".into(), String::new(), "aufgaben") } else { add("zahlungen", "offen", format!("{tx} {} offen", if tx == 1 { "Zahlung ist" } else { "Zahlungen sind" }), "Ordne sie einem Beleg zu oder buche sie direkt.".into(), "aufgaben") }
+    // Ohne vollständigen Auszug ist „alle“ nicht belegt, deshalb kein grüner Haken
+    if tx == 0 && !missing.is_empty() { add("zahlungen", "info", "Die eingelesenen Zahlungen sind zugeordnet".into(), "Mit dem fehlenden Kontoauszug können weitere dazukommen.".into(), "aufgaben") } else if tx == 0 { add("zahlungen", "ok", "Alle Zahlungen sind zugeordnet".into(), String::new(), "aufgaben") } else { add("zahlungen", "offen", format!("{tx} {} offen", if tx == 1 { "Zahlung ist" } else { "Zahlungen sind" }), "Ordne sie einem Beleg zu oder buche sie direkt.".into(), "aufgaben") }
 
     // Ausgaben, die ohne Beleg direkt vom Konto gebucht sind und Vorsteuer enthalten
     let bare = rows(c, "SELECT DISTINCT e.text FROM entries e JOIN lines l ON l.entry_id=e.id WHERE e.company_id=? AND e.date BETWEEN ? AND ? AND e.document_id IS NULL AND e.tx_id IS NOT NULL AND e.storno_of IS NULL AND l.role='tax_in' AND NOT EXISTS (SELECT 1 FROM entries x WHERE x.storno_of=e.id)", params![co.id, from, to])?;
